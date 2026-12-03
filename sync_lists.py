@@ -6,7 +6,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-from ah_pull import DEFAULT, HOUSES, db_path, load_summary
+from ah_pull import CAP, DEFAULT, HOUSES, db_path, load_summary
 from blizzard import item_ids, money
 
 HERE = Path(__file__).parent
@@ -1199,7 +1199,7 @@ def cap_skewed(items, data, source, where):
             listed, sold_at, now, _, *day = own[max(seen, key=lambda i: own[i][3])]
             recent = day[0] if day else None  # summaries written before the 24h figure have 4 fields
             low = min(p for p in ((recent,) if recent else (listed, sold_at)) + (now,) if p)  # now is 0 with nothing listed
-            out.append(f"{term};;;;;;;;;{low * 0.7 / 10000:.4f}")
+            out.append(f"{term};;;;;;;;;{low * CAP / 10000:.4f}")
             mine += 1
         else:
             out.append(term)

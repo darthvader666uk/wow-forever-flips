@@ -3,7 +3,8 @@ plus a report for re-ranking the snipe list. Runs hourly on GitHub Actions
 (.github/workflows/pull.yml), which pushes data/ah_summary-<house>.json to the ah-data branch.
 
   python3 ah_pull.py                       store the latest snapshot of every house (skips ones already stored)
-  python3 ah_pull.py report [cap] [house]  snipe-list check and the best items not on it (cap in copper, default 1g)
+  python3 ah_pull.py report [cap] [house]  snipe-list check, the best items not on it (cap in copper, default 1g)
+                                           and snipe deals: where listings under the cap actually turn up
 
 Blizzard has no sales data, so sales are estimated from listings that vanish between hourly
 pulls while they still had 2h+ left (bought or cancelled, not expired). Treat it as a guide.
@@ -44,6 +45,7 @@ def summary_path(house):
 
 KEEP_DAYS = 14
 STILL_LIVE = {"LONG", "VERY_LONG"}
+CAP = 0.7  # snipe caps are this share of the market price (sync_lists.py), deals are listings under it
 MAX_GAP = 90 * 60  # longer gap between pulls (PC off) and LONG listings may have expired, so no sales estimate
 
 
@@ -79,11 +81,16 @@ def connect(house):
         CREATE TABLE IF NOT EXISTS vendor (item INTEGER PRIMARY KEY, price INTEGER, commodity INTEGER);
         CREATE TABLE IF NOT EXISTS vdeal (ts INTEGER, item INTEGER, listings INTEGER, lasted INTEGER, lasted_profit INTEGER,
                                           PRIMARY KEY (ts, item));
+        CREATE TABLE IF NOT EXISTS sdeal (ts INTEGER, item INTEGER, units INTEGER, profit INTEGER, lasted INTEGER,
+                                          lasted_profit INTEGER, taken INTEGER, PRIMARY KEY (ts, item));
     """)
-    try:  # older databases: seen.old marks a listing already counted as a lasting vendor deal
-        db.execute("ALTER TABLE seen ADD COLUMN old INTEGER DEFAULT 0")
-    except sqlite3.OperationalError:
-        pass
+    # Older databases: seen.old marks a listing already counted as a lasting vendor deal, seen.snipe_old
+    # the same for a snipe deal
+    for column in ("old", "snipe_old"):
+        try:
+            db.execute(f"ALTER TABLE seen ADD COLUMN {column} INTEGER DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
     if house != DEFAULT and db_path(DEFAULT).exists():  # vendor prices are the same everywhere
         db.execute("ATTACH ? AS src", (str(db_path(DEFAULT)),))
         db.execute("INSERT OR IGNORE INTO vendor SELECT * FROM src.vendor")
@@ -169,6 +176,43 @@ def pull(house, db):
                 d[2] += (v - unit) * qty
     db.executemany("INSERT OR REPLACE INTO vdeal VALUES (?,?,?,?,?)", [(ts, i, *d) for i, d in deals.items()])
 
+    # Snipe deals: listings under the snipe cap (CAP x the 24h market), which is what the snipe list
+    # should be picked by, not sales alone. Units new under the cap this hour, units still there an
+    # hour later (nobody camps that item, so you can win them) and units gone within the hour (someone
+    # sniped them, or cancelled). Profit is reselling at the market after the 5% cut. Deals listed and
+    # bought between two pulls are never seen, so these are lower bounds. The market is also capped at
+    # this hour's median listing, or a price that fell today makes every listing look like a deal.
+    median = {r[1]: r[3] for r in summary}
+    market = {i: min(m, median[i]) for i, m in day_market(db, ts - 86400).items() if i in median}
+    first = not db.execute("SELECT 1 FROM sdeal LIMIT 1").fetchone()  # backlog is noted, not counted
+    cap = {i: m * CAP for i, m in market.items()}
+    prev = {r[0]: r[1:] for r in db.execute("SELECT id, item, qty, unit, time_left, snipe_old FROM seen")} if fresh else {}
+    live = {r[0]: r for r in rows}
+    # seen.snipe_old per listing: 0 not a deal, 1 a deal, 2 a deal already counted as lasting
+    sdeals, state = {}, {}  # item -> [units, profit, lasted units, lasted profit, taken units]
+    for aid, item, qty, unit, _ in rows:
+        if unit >= cap.get(item, 0):
+            continue
+        d = sdeals.setdefault(item, [0, 0, 0, 0, 0])
+        profit = round((market[item] * 0.95 - unit) * qty)
+        was = prev[aid][4] if aid in prev else 0
+        if first:
+            state[aid] = 2  # already listed when tracking started: noted, never counted
+        elif was == 0:  # new, or the cap moved up to it
+            d[0] += qty
+            d[1] += profit
+            state[aid] = 1
+        else:
+            if was == 1:  # still there an hour later, counted once
+                d[2] += qty
+                d[3] += profit
+            state[aid] = 2
+    for aid, (item, qty, unit, left, was) in prev.items():
+        gone = qty - (live[aid][2] if aid in live else 0)  # a commodity stack can be partly bought
+        if gone > 0 and was and left in STILL_LIVE:
+            sdeals.setdefault(item, [0, 0, 0, 0, 0])[4] += gone
+    db.executemany("INSERT OR REPLACE INTO sdeal VALUES (?,?,?,?,?,?,?)", [(ts, i, *d) for i, d in sdeals.items()])
+
     if fresh:
         now = {r[0]: r[2] for r in rows}
         gone = {}  # item -> [qty, copper]
@@ -179,16 +223,28 @@ def pull(house, db):
                 g[1] += (qty - now.get(aid, 0)) * unit
         db.executemany("INSERT OR REPLACE INTO sold VALUES (?,?,?,?)", [(ts, i, q, v) for i, (q, v) in gone.items()])
     db.execute("DELETE FROM seen")
-    db.executemany("INSERT INTO seen VALUES (?,?,?,?,?,?)", [(*r, int(r[0] in before)) for r in rows])
+    db.executemany("INSERT INTO seen VALUES (?,?,?,?,?,?,?)", [(*r, int(r[0] in before), state.get(r[0], 0)) for r in rows])
     db.execute("INSERT OR REPLACE INTO meta VALUES ('last_modified', ?)", (ts,))
     cutoff = ts - KEEP_DAYS * 86400
     db.execute("DELETE FROM snap WHERE ts < ?", (cutoff,))
     db.execute("DELETE FROM sold WHERE ts < ?", (cutoff,))
     db.execute("DELETE FROM vdeal WHERE ts < ?", (cutoff,))
+    db.execute("DELETE FROM sdeal WHERE ts < ?", (cutoff,))
     db.commit()
     summarise(db, house)
     print(f"{HOUSES[house]}:", time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)),
           f"{len(rows)} listings, {len(summary)} items stored")
+
+
+def day_market(db, since):
+    """Per item that sold since `since`: the lower of its median listing (median of the hourly
+    medians) and its sold-at price, as sold at counts cancelled pricey listings and can read high."""
+    listed = {}
+    for item, meds in db.execute("SELECT item, GROUP_CONCAT(median) FROM snap WHERE ts > ? GROUP BY item", (since,)):
+        meds = sorted(map(int, meds.split(",")))
+        listed[item] = meds[len(meds) // 2]
+    return {item: min(listed[item], round(v / q)) for item, q, v in db.execute(
+        "SELECT item, SUM(qty), SUM(value) FROM sold WHERE ts > ? GROUP BY item", (since,)) if item in listed and q}
 
 
 def summarise(db, house):
@@ -210,23 +266,20 @@ def summarise(db, house):
     # The last 24 hours as well (the lower of listed and sold at), so caps follow a market that moved
     # this week. Waylaid Crate: Expert Parts went 2s to 70s in 12 days and the week figures kept its cap
     # at 23s, under every listing. None when nothing sold in the last day: the week figures are used.
-    day = latest - 86400
-    recent = {}
-    for item, meds in db.execute("SELECT item, GROUP_CONCAT(median) FROM snap WHERE ts > ? GROUP BY item", (day,)):
-        meds = sorted(map(int, meds.split(",")))
-        recent[item] = meds[len(meds) // 2]
+    recent = day_market(db, latest - 86400)
     for item, v in items.items():
-        v.append(None)
-    for item, q, v in db.execute("SELECT item, SUM(qty), SUM(value) FROM sold WHERE ts > ? GROUP BY item", (day,)):
-        if item in items and item in recent and q:
-            items[item][4] = min(recent[item], round(v / q))
+        v.append(recent.get(item))
+    deal_hours = db.execute("SELECT COUNT(DISTINCT ts) FROM sdeal WHERE ts >= ?", (week,)).fetchone()[0]
+    snipe = {item: d for item, *d in db.execute(
+        "SELECT item, SUM(units), SUM(profit), SUM(lasted), SUM(lasted_profit), SUM(taken) FROM sdeal "
+        "WHERE ts >= ? GROUP BY item", (week,))}
     vendor = {}  # id -> [vendor price, commodity 0/1, listings under vendor, lasted an hour, profit from lasting]
     for item, price, comm, n, lasted, profit in db.execute(
             "SELECT d.item, v.price, v.commodity, SUM(listings), SUM(lasted), SUM(lasted_profit) FROM vdeal d "
             "JOIN vendor v ON v.item = d.item WHERE ts >= ? GROUP BY d.item", (week,)):
         vendor[item] = [price, comm, n, lasted, profit]
     summary_path(house).write_text(json.dumps({"updated": latest, "snapshots": snaps, "sale_hours": sale_hours, "items": items,
-                                   "vendor": vendor},
+                                   "vendor": vendor, "deal_hours": deal_hours, "snipe": snipe},
                                   separators=(",", ":")))
 
 
@@ -289,6 +342,27 @@ def report(cap, house):
     print(f"{'item':32} {'price':>9} {'sold/day':>9} {'gold/day':>9}")
     for turnover, i in reversed(ranked[-15:]):
         print(f"{blizzard.item_name(i)[:32]:32} {blizzard.money(price[i]):>9} {items[i][3]:>9.0f} {blizzard.money(turnover):>9}")
+
+    # Snipe deals: what the snipe list should be picked by. Profit a day counts only as many units as
+    # the item sells a day, as more than that cannot be resold quickly.
+    snipe, hours = {int(k): v for k, v in data.get("snipe", {}).items()}, data.get("deal_hours", 0)
+    if hours:
+        day = 24 / hours
+        rows = []
+        for i, (units, profit, lasted, _, taken) in snipe.items():
+            if units and i in items:
+                per_day = units * day
+                rows.append((min(per_day, items[i][3]) * profit / units, i, per_day, taken / units, lasted / units))
+        rows.sort(reverse=True)
+        print(f"\nSnipe deals over {hours} hours (listings under {CAP:.0%} of the 24h market), ranked by profit a day"
+              "\ntaken = gone within the hour (someone camps it), lasted = still there an hour later (yours to win)")
+        print(f"{'item':32} {'list':>4} {'units/day':>9} {'taken':>6} {'lasted':>6} {'profit/day':>10}")
+        for profit, i, per_day, taken, lasted in rows[:25]:
+            print(f"{blizzard.item_name(i)[:32]:32} {'yes' if i in on_list else '':>4} {per_day:>9.0f} "
+                  f"{taken:>6.0%} {lasted:>6.0%} {blizzard.money(int(profit)):>10}")
+        dealt = {i for _, i, *_ in rows}
+        idle = [n for n in names if not dealt & set(blizzard.item_ids(n))]
+        print(f"\nOn the snipe list with no deals in {hours} hours ({len(idle)}): {', '.join(idle) or 'none'}")
 
     # Vendor deals still there an hour later sit on items nobody camps: the ones you can win.
     # Check an item really sells to a merchant before buying lots (rogue poisons do not).
