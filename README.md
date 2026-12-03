@@ -60,6 +60,8 @@ Every hour a GitHub Action pulls all 8 Forever auction houses from the Blizzard 
 - **Sold at:** what it actually sold for (worked out from listings that disappear between pulls)
 - **Now:** the cheapest listing in the latest pull
 
+Snipe caps are 70% of the lowest of those, using the last 24 hours of listed and sold at when the item sold in that time (a week of history lags a market that jumps, and the cap ends up under every listing).
+
 Then it builds the addon with every house's prices baked in (the addon only uses yours) and publishes it as a release every 3 hours (or on the next pull after a code change). Caps that are 3 hours old cost almost nothing: replaying a day of my house's data, they flagged a few extra items that were still well under the selling floor and missed about 4c worth. That's it, no app running on your PC and no TSM.
 
 ## The shopping lists

@@ -1184,8 +1184,10 @@ def cap_skewed(items, data, source, where):
     """Point Blank Sniper uses a term's max price instead of its price source. Once ah_pull.py
     has a day of sales estimates, every item it has seen sell gets a max price of 70% of the
     lowest of its sold-at price, its typical listing price (sold-at counts cancels too, so it
-    can read high) and the cheapest listing in the latest pull (both 24h figures lag a falling
-    market). Items with no sales yet keep no max price, so PBS uses its price source."""
+    can read high) and the cheapest listing in the latest pull (the others lag a falling
+    market). Sold-at and listed are the last 24 hours when the item sold in that time, else the
+    week (a week lags a rising market: the cap ends up under every listing). Items with no
+    sales yet keep no max price, so PBS uses its price source."""
     own = data["items"] if data and data["sale_hours"] >= MIN_SALE_HOURS else {}
     if data and not own:
         print(f"    {where}: {data['sale_hours']} of {MIN_SALE_HOURS} hours of sales so far, no caps yet")
@@ -1194,8 +1196,9 @@ def cap_skewed(items, data, source, where):
         ids = item_ids(term.strip('"'))
         seen = [i for i in ids if i in own and own[i][1]]
         if seen:
-            listed, sold_at, now, _ = own[max(seen, key=lambda i: own[i][3])]
-            low = min(p for p in (listed, sold_at, now) if p)  # now is 0 with nothing listed
+            listed, sold_at, now, _, *day = own[max(seen, key=lambda i: own[i][3])]
+            recent = day[0] if day else None  # summaries written before the 24h figure have 4 fields
+            low = min(p for p in ((recent,) if recent else (listed, sold_at)) + (now,) if p)  # now is 0 with nothing listed
             out.append(f"{term};;;;;;;;;{low * 0.7 / 10000:.4f}")
             mine += 1
         else:

@@ -198,7 +198,7 @@ def summarise(db, house):
     snaps = db.execute("SELECT COUNT(DISTINCT ts) FROM snap WHERE ts >= ?", (week,)).fetchone()[0]
     sale_hours = db.execute("SELECT COUNT(DISTINCT ts) FROM sold WHERE ts >= ?", (week,)).fetchone()[0]
     latest = db.execute("SELECT MAX(ts) FROM snap").fetchone()[0]
-    items = {}  # id -> [listed (median of hourly medians), sold at, now (lowest), sold per day]
+    items = {}  # id -> [listed (median of hourly medians), sold at, now (lowest), sold per day, last 24h]
     for item, meds in db.execute("SELECT item, GROUP_CONCAT(median) FROM snap WHERE ts >= ? GROUP BY item", (week,)):
         meds = sorted(map(int, meds.split(",")))
         items[item] = [meds[len(meds) // 2], None, None, 0]
@@ -207,6 +207,19 @@ def summarise(db, house):
     for item, q, v in db.execute("SELECT item, SUM(qty), SUM(value) FROM sold WHERE ts >= ? GROUP BY item", (week,)):
         if item in items:
             items[item][1], items[item][3] = round(v / q), round(q * 24 / sale_hours, 1)
+    # The last 24 hours as well (the lower of listed and sold at), so caps follow a market that moved
+    # this week. Waylaid Crate: Expert Parts went 2s to 70s in 12 days and the week figures kept its cap
+    # at 23s, under every listing. None when nothing sold in the last day: the week figures are used.
+    day = latest - 86400
+    recent = {}
+    for item, meds in db.execute("SELECT item, GROUP_CONCAT(median) FROM snap WHERE ts > ? GROUP BY item", (day,)):
+        meds = sorted(map(int, meds.split(",")))
+        recent[item] = meds[len(meds) // 2]
+    for item, v in items.items():
+        v.append(None)
+    for item, q, v in db.execute("SELECT item, SUM(qty), SUM(value) FROM sold WHERE ts > ? GROUP BY item", (day,)):
+        if item in items and item in recent and q:
+            items[item][4] = min(recent[item], round(v / q))
     vendor = {}  # id -> [vendor price, commodity 0/1, listings under vendor, lasted an hour, profit from lasting]
     for item, price, comm, n, lasted, profit in db.execute(
             "SELECT d.item, v.price, v.commodity, SUM(listings), SUM(lasted), SUM(lasted_profit) FROM vdeal d "
@@ -265,7 +278,7 @@ def report(cap, house):
         if not ids:
             print(f"{name[:32]:32} {'not listed this week':>39}")
             continue
-        listed, sold_at, now, per_day = items[max(ids, key=lambda x: items[x][3])]
+        listed, sold_at, now, per_day = items[max(ids, key=lambda x: items[x][3])][:4]
         print(f"{name[:32]:32} {money(listed):>9} {money(sold_at):>9} {money(now):>9} {per_day:>9.0f}")
 
     # Price = the lower of listed and sold at: cancelled or reposted pricey listings count
