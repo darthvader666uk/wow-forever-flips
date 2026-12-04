@@ -60,8 +60,9 @@ button { font:inherit; font-size:.85rem; padding:.2rem .6rem; cursor:pointer; }
 // deals-<house>.enc, sealed with the maintainer's key (ah_pull.py seal: PBKDF2-SHA256 200,000 rounds, AES-256-GCM).
 // The key is typed in once and kept in this browser only (localStorage), it never leaves it.
 const RAW = "https://raw.githubusercontent.com/darthvader666uk/wow-forever-flips/ah-data/";
-const HOUSES = {111: "Normal Alliance", 114: "Normal Horde", 110: "PvP Alliance", 113: "PvP Horde",
-  119: "RP Alliance", 120: "RP Horde", 123: "RP-PvP Alliance", 124: "RP-PvP Horde"};
+// A Map keeps this order (an object would sort the ids, putting PvP Alliance first)
+const HOUSES = new Map([[111, "Normal Alliance"], [114, "Normal Horde"], [110, "PvP Alliance"], [113, "PvP Horde"],
+  [119, "RP Alliance"], [120, "RP Horde"], [123, "RP-PvP Alliance"], [124, "RP-PvP Horde"]]);
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const money = c => { c = Math.round(c); const g = Math.floor(c / 10000), s = Math.floor(c % 10000 / 100);
@@ -87,13 +88,14 @@ async function unseal(box, passphrase) {
 
 async function show(house) {
   localStorage.setItem("fliplists-house", house);
-  $("houses").innerHTML = Object.entries(HOUSES).map(([h, n]) =>
-    `<a href="#${h}"${+h === house ? ' class="cur"' : ""}>${esc(n)}</a>`).join("");
+  $("houses").innerHTML = [...HOUSES].map(([h, n]) =>
+    `<a href="#${h}"${h === house ? ' class="cur"' : ""}>${esc(n)}</a>`).join("");
+  ["tracker", "tracker-note", "idle", "rising", "buy"].forEach(id => $(id).innerHTML = "");  // no stale house left on screen
   $("status").textContent = "Loading…";
   const res = await fetch(`${RAW}deals-${house}.json`, {cache: "no-cache"}).catch(() => null);
   const d = res && res.ok ? await res.json() : null;
-  if (!d) { $("status").innerHTML = '<span class="warn">No data for this house yet.</span>'; return; }
-  $("status").textContent = `${HOUSES[house]}, pull from ${ago(d.updated)}.`;
+  if (!d) { $("status").innerHTML = '<span class="warn">No data for this house yet.</span>'; mine(house); return; }
+  $("status").textContent = `${HOUSES.get(house)}, pull from ${ago(d.updated)}.`;
   $("tracker-note").textContent = `Listings under ${pct(d.cap)} of the market over ${d.deal_hours} hours, ranked by profit a day ` +
     "(up to what the item sells a day). Taken = gone within the hour, someone camps it. Lasted = still there an hour later, yours to win.";
   $("tracker").innerHTML = table(["Item", "On Flip Snipe", "Units a day", "Taken", "Lasted", "Profit a day"],
@@ -125,7 +127,7 @@ $("key").onclick = () => {
   else { const k = prompt("Key"); if (k) localStorage.setItem("fliplists-key", k.trim()); }
   mine(house());
 };
-const house = () => HOUSES[+location.hash.slice(1)] ? +location.hash.slice(1) : +(localStorage.getItem("fliplists-house") || 111);
+const house = () => HOUSES.has(+location.hash.slice(1)) ? +location.hash.slice(1) : +(localStorage.getItem("fliplists-house") || 111);
 addEventListener("hashchange", () => show(house()));
 show(house());
 </script>
