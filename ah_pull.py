@@ -10,7 +10,10 @@ Blizzard has no sales data, so sales are estimated from listings that vanish bet
 pulls while they still had 2h+ left (bought or cancelled, not expired). Treat it as a guide.
 """
 
+import base64
+import hashlib
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -41,6 +44,20 @@ def db_path(house):
 
 def summary_path(house):
     return DATA / f"ah_summary-{house}.json"
+
+
+def deals_path(house, private=False):
+    return DATA / f"deals-{house}.{'enc' if private else 'json'}"
+
+
+def seal(text, passphrase):
+    """AES-256-GCM, keyed by PBKDF2-SHA256 (200,000 rounds) of the passphrase: what docs/index.html undoes in
+    the browser with WebCrypto. JSON of base64 salt, iv and data (ciphertext with its tag on the end)."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    salt, iv = os.urandom(16), os.urandom(12)
+    key = hashlib.pbkdf2_hmac("sha256", passphrase.encode(), salt, 200_000, 32)
+    b64 = lambda b: base64.b64encode(b).decode()
+    return json.dumps({"salt": b64(salt), "iv": b64(iv), "data": b64(AESGCM(key).encrypt(iv, text.encode(), None))})
 
 
 KEEP_DAYS = 14
@@ -247,6 +264,60 @@ def day_market(db, since):
         "SELECT item, SUM(qty), SUM(value) FROM sold WHERE ts > ? GROUP BY item", (since,)) if item in listed and q}
 
 
+def snipe_names():
+    """Item names on the Flip Snipe list in lists.txt."""
+    line = next(l for l in blizzard.HERE.joinpath("lists.txt").read_text().splitlines() if l.startswith("Flip Snipe^"))
+    return [n.split(";")[0].strip('"') for n in line.split("^")[1:]]
+
+
+def deal_rows(items, snipe, hours):
+    """Snipe tracker ranking, best first: (profit a day, item, units a day, share taken, share lasted).
+    Profit a day counts only as many units as the item sells a day, as more cannot be resold quickly."""
+    rows = []
+    for i, (units, profit, lasted, _, taken) in snipe.items():
+        if units and i in items:
+            per_day = units * 24 / hours
+            rows.append((min(per_day, items[i][3]) * profit / units, i, per_day, taken / units, lasted / units))
+    return sorted(rows, reverse=True)
+
+
+def write_deals(db, house, items, snipe, hours, recent):
+    """deals-<house>.json on the ah-data branch, for the Pages site (docs/index.html): the snipe tracker
+    ranking and prices rising fast. Listings under the snipe cap in the latest pull (buy now) are the
+    maintainer's edge, so they go only into deals-<house>.enc, sealed with the DEALS_KEY secret."""
+    latest = db.execute("SELECT MAX(ts) FROM snap").fetchone()[0]
+    median = dict(db.execute("SELECT item, median FROM snap WHERE ts = ?", (latest,)))
+    name = blizzard.item_name
+    buy = []
+    for item, qty, unit, state in db.execute("SELECT item, qty, unit, snipe_old FROM seen WHERE snipe_old > 0"):
+        market = min(recent.get(item) or 0, median.get(item) or 0)
+        if market and unit < market * CAP and item in items:
+            each = market * 0.95 - unit
+            buy.append((min(qty, items[item][3] or qty) * each, item, unit, qty, market, round(each), state == 2))
+    buy = [{"id": i, "name": name(i), "unit": unit, "qty": qty, "market": m, "each": each, "lasted": lasted}
+           for _, i, unit, qty, m, each, lasted in sorted(buy, reverse=True)[:40]]
+    on_list = {i for n in snipe_names() for i in blizzard.item_ids(n)}
+    rows = deal_rows(items, snipe, hours) if hours else []
+    tracker = [{"id": i, "name": name(i), "on_list": i in on_list, "per_day": round(per_day), "taken": round(taken, 2),
+                "lasted": round(lasted, 2), "profit": round(p)} for p, i, per_day, taken, lasted in rows[:30]]
+    dealt = {r[1] for r in rows}
+    idle = [n for n in snipe_names() if not dealt & set(blizzard.item_ids(n))] if hours else []
+    # Rising: the 24h price well over the week's, on items that sell (the crates went 2s to 70s in 12 days)
+    rising = []
+    for i, v in items.items():
+        week = min(v[0], v[1]) if v[0] and v[1] else 0
+        if week and v[4] and v[3] >= 100 and v[4] >= week * 1.3:
+            rising.append(((v[4] - week) * v[3], i, week, v[4], v[3]))
+    rising = [{"id": i, "name": name(i), "week": week, "day": day, "per_day": round(per_day)}
+              for _, i, week, day, per_day in sorted(rising, reverse=True)[:20]]
+    deals_path(house).write_text(json.dumps({"updated": latest, "house": house, "name": HOUSES[house], "cap": CAP,
+                                             "deal_hours": hours, "tracker": tracker, "idle": idle, "rising": rising},
+                                            separators=(",", ":")))
+    if os.environ.get("DEALS_KEY"):
+        deals_path(house, True).write_text(seal(json.dumps({"updated": latest, "house": house, "buy_now": buy},
+                                                           separators=(",", ":")), os.environ["DEALS_KEY"]))
+
+
 def summarise(db, house):
     """Per-item figures for the last 7 days, written to the house's summary: the small file the report
     (and later an addon) reads, so the database itself can stay on GitHub."""
@@ -281,6 +352,7 @@ def summarise(db, house):
     summary_path(house).write_text(json.dumps({"updated": latest, "snapshots": snaps, "sale_hours": sale_hours, "items": items,
                                    "vendor": vendor, "deal_hours": deal_hours, "snipe": snipe},
                                   separators=(",", ":")))
+    write_deals(db, house, items, snipe, deal_hours, recent)
 
 
 _fetched = False
@@ -319,9 +391,7 @@ def report(cap, house):
     print(f"{HOUSES[house]} {source}, snapshot {time.strftime('%a %H:%M', time.localtime(data['updated']))}: "
           f"{data['snapshots']} snapshots, {data['sale_hours']} with sales estimates (firms up after a day or two)")
     print("listed = median listing price, sold at = average price of listings that sold\n")
-    snipe = next(l for l in blizzard.HERE.joinpath("lists.txt").read_text().splitlines()
-                 if l.startswith("Flip Snipe^"))
-    names = [n.split(";")[0].strip('"') for n in snipe.split("^")[1:]]
+    names = snipe_names()
     on_list = set()
     money = lambda c: blizzard.money(c) if c is not None else "-"
     print(f"{'Snipe list':32} {'listed':>9} {'sold at':>9} {'now':>9} {'sold/day':>9}")
@@ -343,17 +413,10 @@ def report(cap, house):
     for turnover, i in reversed(ranked[-15:]):
         print(f"{blizzard.item_name(i)[:32]:32} {blizzard.money(price[i]):>9} {items[i][3]:>9.0f} {blizzard.money(turnover):>9}")
 
-    # Snipe deals: what the snipe list should be picked by. Profit a day counts only as many units as
-    # the item sells a day, as more than that cannot be resold quickly.
+    # Snipe deals: what the snipe list should be picked by (deal_rows)
     snipe, hours = {int(k): v for k, v in data.get("snipe", {}).items()}, data.get("deal_hours", 0)
     if hours:
-        day = 24 / hours
-        rows = []
-        for i, (units, profit, lasted, _, taken) in snipe.items():
-            if units and i in items:
-                per_day = units * day
-                rows.append((min(per_day, items[i][3]) * profit / units, i, per_day, taken / units, lasted / units))
-        rows.sort(reverse=True)
+        rows = deal_rows(items, snipe, hours)
         print(f"\nSnipe deals over {hours} hours (listings under {CAP:.0%} of the 24h market), ranked by profit a day"
               "\ntaken = gone within the hour (someone camps it), lasted = still there an hour later (yours to win)")
         print(f"{'item':32} {'list':>4} {'units/day':>9} {'taken':>6} {'lasted':>6} {'profit/day':>10}")

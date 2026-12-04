@@ -43,13 +43,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
       # A house that fails does not stop the others or the release: the last step turns the run red
+      # cryptography seals buy now into deals-<house>.enc (ah_pull.py seal), only when DEALS_KEY is set
       - name: Pull the latest snapshot
         id: pull
         continue-on-error: true
-        run: python3 ah_pull.py
+        run: |
+          python3 -c 'import cryptography' 2>/dev/null || python3 -m pip install -q --break-system-packages cryptography
+          python3 ah_pull.py
         env:
           BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
           BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+          DEALS_KEY: ${{ secrets.DEALS_KEY }}
 
       # A house's summary file only exists when a new snapshot was stored, so skip the rest
       # when no house had one. sync_lists.py takes the others from the ah-data branch.
@@ -86,7 +90,9 @@ jobs:
           # keep the houses that had no new snapshot this run, then add the new ones
           git fetch -q origin ah-data && git archive origin/ah-data | tar -x -C "$out" || true
           rm -f "$out/ah_summary.json"  # the old single-house name
-          cp data/ah_summary-*.json "$out/" && cd "$out"
+          cp data/ah_summary-*.json data/deals-*.json "$out/"
+          cp data/deals-*.enc "$out/" 2>/dev/null || true  # only with the DEALS_KEY secret
+          cd "$out"
           git init -q -b ah-data
           git add -A
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
@@ -108,7 +114,12 @@ jobs:
           set -- $last
           age=$(( $(date +%s) - $(date -d "$2" +%s) ))
           built=$(gh api "repos/$GITHUB_REPOSITORY/commits/$1" -q .sha)
-          if [ "$age" -ge $(( 170 * 60 )) ] || [ "$built" != "$GITHUB_SHA" ]; then
+          changed=0  # files changed since that release, not counting docs/ (the Pages site is not in the addon)
+          if [ "$built" != "$GITHUB_SHA" ]; then
+            changed=$(gh api "repos/$GITHUB_REPOSITORY/compare/$built...$GITHUB_SHA" \
+              -q '[.files[].filename | select(startswith("docs/") | not)] | length')
+          fi
+          if [ "$age" -ge $(( 170 * 60 )) ] || [ "$changed" != 0 ]; then
             echo "due=yes" >> "$GITHUB_OUTPUT"
           else
             echo "last release $1 is $(( age / 60 )) minutes old and has this code, next one in about $(( 180 - age / 60 )) minutes"

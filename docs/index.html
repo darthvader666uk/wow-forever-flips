@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlipLists deals · WoW Forever auction house</title>
+<meta name="description" content="Hourly WoW Forever auction house data from FlipLists: which items get listed cheap, and which prices are rising.">
+<style>
+/* Colour-blind safe: differences are brightness and weight, never hue alone */
+:root { --page:#e9e9e9; --bg:#fff; --stripe:#f4f4f4; --fg:#1f1f1f; --muted:#595959; --line:#d4d4d4; --link:#005a9c; --warn:#b33c00; }
+@media (prefers-color-scheme: dark) {
+  :root { --page:#1d2026; --bg:#262a31; --stripe:#2d323a; --fg:#e4e6ea; --muted:#aab0b9; --line:#434a55; --link:#7cc4ff; --warn:#f0b400; }
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--page); color:var(--fg); font:1rem/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+a { color:var(--link); text-decoration:none; }
+a:hover { text-decoration:underline; }
+main { max-width:60rem; margin:0 auto; padding:1rem; background:var(--bg); min-height:100vh; }
+h1 { font-size:1.4rem; margin:0 0 .2rem; }
+h2 { font-size:1.05rem; margin:1.4rem 0 .2rem; }
+.meta { color:var(--muted); font-size:.85rem; }
+nav { display:flex; flex-wrap:wrap; gap:.2rem .7rem; margin:.7rem 0; font-weight:700; font-size:.95rem; }
+nav a.cur { color:var(--fg); box-shadow:inset 0 -2px var(--link); }
+.scroll { overflow-x:auto; }
+table { border-collapse:collapse; width:100%; font-size:.9rem; margin-top:.4rem; }
+th, td { text-align:right; padding:.3rem .5rem; border-bottom:1px solid var(--line); white-space:nowrap; }
+th:first-child, td:first-child { text-align:left; white-space:normal; }
+tr:nth-child(even) td { background:var(--stripe); }
+th { font-weight:600; }
+.warn { color:var(--warn); font-weight:600; }
+button { font:inherit; font-size:.85rem; padding:.2rem .6rem; cursor:pointer; }
+#mine[hidden] { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>FlipLists deals</h1>
+  <p class="meta">WoW Forever auction house data, pulled every hour by <a href="https://github.com/darthvader666uk/wow-forever-flips">FlipLists</a>. Prices are each. <span id="status"></span></p>
+  <nav id="houses"></nav>
+
+  <section id="mine" hidden>
+    <h2>Buy now</h2>
+    <p class="meta">Listings under the snipe cap in the last pull, best profit first. Lasted = already there an hour before, so nobody camps it.</p>
+    <div class="scroll" id="buy"></div>
+  </section>
+
+  <h2>Snipe tracker</h2>
+  <p class="meta" id="tracker-note"></p>
+  <div class="scroll" id="tracker"></div>
+  <p class="meta" id="idle"></p>
+
+  <h2>Rising</h2>
+  <p class="meta">24 hour price at least 30% over the week's, on items selling 100+ a day. Pays if it keeps rising, costs if it falls back.</p>
+  <div class="scroll" id="rising"></div>
+
+  <p class="meta" style="margin-top:2rem"><button type="button" id="key"></button></p>
+</main>
+<script>
+// Data: deals-<house>.json on the ah-data branch, written by ah_pull.py write_deals every hour. Buy now is in
+// deals-<house>.enc, sealed with the maintainer's key (ah_pull.py seal: PBKDF2-SHA256 200,000 rounds, AES-256-GCM).
+// The key is typed in once and kept in this browser only (localStorage), it never leaves it.
+const RAW = "https://raw.githubusercontent.com/darthvader666uk/wow-forever-flips/ah-data/";
+const HOUSES = {111: "Normal Alliance", 114: "Normal Horde", 110: "PvP Alliance", 113: "PvP Horde",
+  119: "RP Alliance", 120: "RP Horde", 123: "RP-PvP Alliance", 124: "RP-PvP Horde"};
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const money = c => { c = Math.round(c); const g = Math.floor(c / 10000), s = Math.floor(c % 10000 / 100);
+  return g ? `${g}g ${s}s` : s ? `${s}s ${c % 100}c` : `${c % 100}c`; };
+const pct = x => Math.round(x * 100) + "%";
+const num = n => Math.round(n).toLocaleString("en-GB");
+const item = r => `<a href="https://www.wowhead.com/forever/item=${+r.id}">${esc(r.name)}</a>`;
+const ago = t => { const m = Math.round((Date.now() / 1000 - t) / 60);
+  return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+
+function table(head, rows) {
+  return rows.length ? `<table><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr>` +
+    rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("") + "</table>" : '<p class="meta">Nothing yet.</p>';
+}
+
+async function unseal(box, passphrase) {
+  const b = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({name: "PBKDF2", hash: "SHA-256", salt: b(box.salt), iterations: 200000},
+    base, {name: "AES-GCM", length: 256}, false, ["decrypt"]);
+  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: "AES-GCM", iv: b(box.iv)}, key, b(box.data))));
+}
+
+async function show(house) {
+  localStorage.setItem("fliplists-house", house);
+  $("houses").innerHTML = Object.entries(HOUSES).map(([h, n]) =>
+    `<a href="#${h}"${+h === house ? ' class="cur"' : ""}>${esc(n)}</a>`).join("");
+  $("status").textContent = "Loading…";
+  const res = await fetch(`${RAW}deals-${house}.json`, {cache: "no-cache"}).catch(() => null);
+  const d = res && res.ok ? await res.json() : null;
+  if (!d) { $("status").innerHTML = '<span class="warn">No data for this house yet.</span>'; return; }
+  $("status").textContent = `${HOUSES[house]}, pull from ${ago(d.updated)}.`;
+  $("tracker-note").textContent = `Listings under ${pct(d.cap)} of the market over ${d.deal_hours} hours, ranked by profit a day ` +
+    "(up to what the item sells a day). Taken = gone within the hour, someone camps it. Lasted = still there an hour later, yours to win.";
+  $("tracker").innerHTML = table(["Item", "On Flip Snipe", "Units a day", "Taken", "Lasted", "Profit a day"],
+    d.tracker.map(r => [item(r), r.on_list ? "✓" : "", num(r.per_day), pct(r.taken), pct(r.lasted), money(r.profit)]));
+  $("idle").textContent = d.idle.length ? `On Flip Snipe with no deals in ${d.deal_hours} hours (${d.idle.length}): ${d.idle.join(", ")}` : "";
+  $("rising").innerHTML = table(["Item", "Week", "Last 24h", "Up", "Sold a day"],
+    d.rising.map(r => [item(r), money(r.week), money(r.day), pct(r.day / Math.max(1, r.week) - 1), num(r.per_day)]));
+  mine(house);
+}
+
+async function mine(house) {
+  const pass = localStorage.getItem("fliplists-key");
+  $("key").textContent = pass ? "Forget my key" : "I have a key";
+  $("mine").hidden = !pass;
+  if (!pass) return;
+  try {
+    const res = await fetch(`${RAW}deals-${house}.enc`, {cache: "no-cache"});
+    if (!res.ok) throw new Error("no file");
+    const d = await unseal(await res.json(), pass);
+    $("buy").innerHTML = table(["Item", "Price", "Qty", "Market", "Profit each", ""],
+      d.buy_now.map(r => [item(r), money(r.unit), num(r.qty), money(r.market), money(r.each), r.lasted ? "lasted" : ""]));
+  } catch (e) {
+    $("buy").innerHTML = `<p class="warn">${e.name === "OperationError" ? "That key does not open it." : "No buy now file for this house yet."}</p>`;
+  }
+}
+
+$("key").onclick = () => {
+  if (localStorage.getItem("fliplists-key")) localStorage.removeItem("fliplists-key");
+  else { const k = prompt("Key"); if (k) localStorage.setItem("fliplists-key", k.trim()); }
+  mine(house());
+};
+const house = () => HOUSES[+location.hash.slice(1)] ? +location.hash.slice(1) : +(localStorage.getItem("fliplists-house") || 111);
+addEventListener("hashchange", () => show(house()));
+show(house());
+</script>
+</body>
+</html>
