@@ -40,7 +40,7 @@ button { font:inherit; font-size:.85rem; padding:.2rem .6rem; cursor:pointer; }
 
   <section id="mine" hidden>
     <h2>Buy now</h2>
-    <p class="meta">Listings under the snipe cap in the last pull, best profit first. Lasted = already there an hour before, so nobody camps it.</p>
+    <p class="meta">Items with listings under the snipe cap in the last pull, best profit first (counting only what the item sells in a day). From and up to are the cheapest and dearest of those listings. Lasted = at least one was already there an hour before, so nobody camps it.</p>
     <div class="scroll" id="buy"></div>
   </section>
 
@@ -115,8 +115,9 @@ async function mine(house) {
     const res = await fetch(`${RAW}deals-${house}.enc`, {cache: "no-cache"});
     if (!res.ok) throw new Error("no file");
     const d = await unseal(await res.json(), pass);
-    $("buy").innerHTML = table(["Item", "Price", "Qty", "Market", "Profit each", ""],
-      d.buy_now.map(r => [item(r), money(r.unit), num(r.qty), money(r.market), money(r.each), r.lasted ? "lasted" : ""]));
+    $("buy").innerHTML = table(["Item", "From", "Up to", "Listings", "Units", "Market", "Best profit each", ""],
+      d.buy_now.map(r => [item(r), money(r.unit), money(r.top ?? r.unit), num(r.n ?? 1), num(r.qty), money(r.market),
+        money(r.each), r.lasted ? "lasted" : ""]));
   } catch (e) {
     $("buy").innerHTML = `<p class="warn">${e.name === "OperationError" ? "That key does not open it." : "No buy now file for this house yet."}</p>`;
   }

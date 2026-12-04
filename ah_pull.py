@@ -301,14 +301,25 @@ def write_deals(db, house, items, snipe, hours, recent):
     latest = db.execute("SELECT MAX(ts) FROM snap").fetchone()[0]
     median = dict(db.execute("SELECT item, median FROM snap WHERE ts = ?", (latest,)))
     name = blizzard.item_name
-    buy = []
+    # One row per item: its listings under the cap, cheapest first. Profit counts only the units the item
+    # sells in a day (cheapest first), as more than that cannot be resold quickly.
+    under = {}
     for item, qty, unit, state in db.execute("SELECT item, qty, unit, snipe_old FROM seen WHERE snipe_old > 0"):
         market = min(recent.get(item) or 0, median.get(item) or 0)
         if market and unit < market * CAP and item in items:
-            each = market * 0.95 - unit
-            buy.append((min(qty, items[item][3] or qty) * each, item, unit, qty, market, round(each), state == 2))
-    buy = [{"id": i, "name": name(i), "unit": unit, "qty": qty, "market": m, "each": each, "lasted": lasted}
-           for _, i, unit, qty, m, each, lasted in sorted(buy, reverse=True)[:40]]
+            under.setdefault(item, []).append((unit, qty, state == 2))
+    buy = []
+    for item, rows in under.items():
+        rows.sort()
+        market = min(recent[item], median[item])
+        left, profit = items[item][3] or sum(q for _, q, _ in rows), 0
+        for unit, qty, _ in rows:
+            take = min(qty, left)
+            profit, left = profit + take * (market * 0.95 - unit), left - take
+        buy.append((profit, item, rows, market))
+    buy = [{"id": i, "name": name(i), "unit": rows[0][0], "top": rows[-1][0], "n": len(rows), "qty": sum(q for _, q, _ in rows),
+            "market": m, "each": round(m * 0.95 - rows[0][0]), "lasted": any(l for *_, l in rows)}
+           for _, i, rows, m in sorted(buy, key=lambda b: -b[0])[:40]]
     on_list = {i for n in snipe_names() for i in blizzard.item_ids(n)}
     rows = deal_rows(items, snipe, hours) if hours else []
     tracker = [{"id": i, "name": name(i), "on_list": i in on_list, "per_day": round(per_day), "taken": round(taken, 2),
