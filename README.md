@@ -64,6 +64,17 @@ Snipe caps are 70% of the lowest of those, using the last 24 hours of listed and
 
 Then it builds the addon with every house's prices baked in (the addon only uses yours) and publishes it as a release every 3 hours (or on the next pull after a code change). Caps that are 3 hours old cost almost nothing: replaying a day of my house's data, they flagged a few extra items that were still well under the selling floor and missed about 4c worth. That's it, no app running on your PC and no TSM.
 
+## The deals page
+
+https://darthvader666uk.github.io/wow-forever-flips/
+
+Same hourly data, on a web page, for all 8 houses (so you can check it on your phone with the PC off):
+
+- **Snipe tracker:** which items actually get listed under 70% of the market, how often, and IF someone camps them. Taken = gone within the hour, so someone is sniping it. Lasted = still there an hour later, so it's yours to win
+- **Rising:** items selling 100+ a day where the last 24 hours price is 30% or more over the week's (handy for spotting a crate going from 2s to 70s before everyone else does..)
+
+The Flip Snipe items that had no deals at all are listed under the tracker, they are the first ones out when the list gets re-ranked.
+
 ## The shopping lists
 
 Five lists are added to Auctionator, and replaced on every login (so dont edit them in game, they get overwritten):
@@ -163,7 +174,7 @@ A Flips chat tab is made for you on first login. Every snipe you buy is logged t
 24 Nov 14:12  Bought 20x [Iron Bar] at 2s 40c each, to RESELL on the AH (Flip Snipe). Best exit AH 3s 42c each
 ```
 
-The last 60 lines come back (greyed out) after a reload. Item tooltips get a Best exit line too: the higher of our AH price after the cut and the merchant price.
+The last 60 lines come back (greyed out) after a reload. Item tooltips get a Best exit line too: the higher of our AH price after the cut and the merchant price. Items on the deals page also get a Snipe deals line (how many a day get listed under the cap, and how many are taken or last) and a Rising line (how far the price has climbed this week).
 
 ## Exporting
 
@@ -192,7 +203,7 @@ The settings page also has a tickbox to hide the minimap button, and your realm 
 Only needed if you want your own copy of the hourly pull. Fork the repo, then:
 
 1. Make a Blizzard API client at https://develop.battle.net/access/clients
-2. Add two repository secrets: `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET`
+2. Add two repository secrets: `BLIZZARD_CLIENT_ID` and `BLIZZARD_CLIENT_SECRET` (and a third, `DEALS_KEY`, only if you want a buy now table on the deals page that opens with that key. Without it you just get the public tables)
 3. Run the AH pull and release workflow from the Actions tab
 
 GitHub's own hourly schedule is unreliable (on my account it fires every 5 to 9 hours), so I use a free external cron (cron-job.org) to call the workflow every hour instead:
@@ -213,7 +224,7 @@ On your own PC (Python 3.11+):
 cp config.example.toml config.toml   # then fill in your client id and secret
 python3 ah_pull.py                   # pull the latest snapshot of all 8 houses into data/
 FLIPLISTS_ADDON="/path/to/_forever_/Interface/AddOns/FlipLists" python3 sync_lists.py
-python3 ah_pull.py report            # best items NOT on the snipe list, by gold sold per day
+python3 ah_pull.py report            # best items NOT on the snipe list, by gold sold per day, plus the snipe tracker
 python3 ah_pull.py report 10000 114  # the same for another house (cap in copper, then house number)
 ```
 
