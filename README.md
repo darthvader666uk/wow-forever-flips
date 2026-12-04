@@ -66,7 +66,7 @@ Then it builds the addon with every house's prices baked in (the addon only uses
 
 ## The shopping lists
 
-Four lists are added to Auctionator, and replaced on every login (so dont edit them in game, they get overwritten):
+Five lists are added to Auctionator, and replaced on every login (so dont edit them in game, they get overwritten):
 
 | List | What it's for |
 |---|---|
@@ -74,6 +74,7 @@ Four lists are added to Auctionator, and replaced on every login (so dont edit t
 | Flip Vendor | One blank search that matches EVERY item, for buying things below what a merchant pays |
 | Flip Herbs | Herbs |
 | Flip Skinning | Leather, hides and scales |
+| Flip Rising | Up to 20 items whose price is rising fast this week, each capped at its last-24h price. Buy and hold, so riskier than a snipe |
 
 The max price on Flip Snipe is **70% of the lowest of listed, sold at and now**. Taking the lowest of the three means a falling market doesnt catch you out (sold at can read high because cancelled listings look like sales).
 

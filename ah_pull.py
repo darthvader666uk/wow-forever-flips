@@ -281,6 +281,19 @@ def deal_rows(items, snipe, hours):
     return sorted(rows, reverse=True)
 
 
+def rising_rows(items, top=20):
+    """Prices rising fast, best first: (gold a day the rise is worth, item, week price, 24h price, sold a day).
+    The 24h price 30%+ over the week's, on items selling 100+ a day (the crates went 2s to 70s in 12 days).
+    Shared by the Pages site and the addon's Flip Rising list and tooltip."""
+    rows = []
+    for i, v in items.items():
+        week = min(v[0], v[1]) if v[0] and v[1] else 0
+        day = v[4] if len(v) > 4 else None
+        if week and day and v[3] >= 100 and day >= week * 1.3:
+            rows.append(((day - week) * v[3], i, week, day, v[3]))
+    return sorted(rows, reverse=True)[:top]
+
+
 def write_deals(db, house, items, snipe, hours, recent):
     """deals-<house>.json on the ah-data branch, for the Pages site (docs/index.html): the snipe tracker
     ranking and prices rising fast. Listings under the snipe cap in the latest pull (buy now) are the
@@ -302,14 +315,8 @@ def write_deals(db, house, items, snipe, hours, recent):
                 "lasted": round(lasted, 2), "profit": round(p)} for p, i, per_day, taken, lasted in rows[:30]]
     dealt = {r[1] for r in rows}
     idle = [n for n in snipe_names() if not dealt & set(blizzard.item_ids(n))] if hours else []
-    # Rising: the 24h price well over the week's, on items that sell (the crates went 2s to 70s in 12 days)
-    rising = []
-    for i, v in items.items():
-        week = min(v[0], v[1]) if v[0] and v[1] else 0
-        if week and v[4] and v[3] >= 100 and v[4] >= week * 1.3:
-            rising.append(((v[4] - week) * v[3], i, week, v[4], v[3]))
     rising = [{"id": i, "name": name(i), "week": week, "day": day, "per_day": round(per_day)}
-              for _, i, week, day, per_day in sorted(rising, reverse=True)[:20]]
+              for _, i, week, day, per_day in rising_rows(items)]
     deals_path(house).write_text(json.dumps({"updated": latest, "house": house, "name": HOUSES[house], "cap": CAP,
                                              "deal_hours": hours, "tracker": tracker, "idle": idle, "rising": rising},
                                             separators=(",", ":")))

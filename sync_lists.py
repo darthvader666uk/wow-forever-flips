@@ -6,8 +6,8 @@ import os
 import sqlite3
 from pathlib import Path
 
-from ah_pull import CAP, DEFAULT, HOUSES, db_path, load_summary
-from blizzard import item_ids, money
+from ah_pull import CAP, DEFAULT, HOUSES, db_path, deal_rows, load_summary, rising_rows
+from blizzard import item_ids, item_name, money
 
 HERE = Path(__file__).parent
 SOURCE = HERE / "lists.txt"
@@ -63,17 +63,22 @@ end)
 local HOUSES = {Normal = {111, 114}, PvP = {110, 113}, RP = {119, 120}, ["RP-PvP"] = {123, 124}}
 local RULESETS = {"Normal", "PvP", "RP", "RP-PvP"}
 
+local current = {}  -- the house in use: its tracker and rising data feed the item tooltip
+
 local function LoadLists()
   FlipListsCharDB = FlipListsCharDB or {}
   local ruleset = HOUSES[FlipListsCharDB.ruleset] and FlipListsCharDB.ruleset or "Normal"
   local faction = UnitFactionGroup("player") == "Horde" and "Horde" or "Alliance"
   local house = FlipLists_Houses[HOUSES[ruleset][faction == "Horde" and 2 or 1]] or {}
-  FlipLists_Prices, FlipLists_Updated = house.prices or {}, house.updated
+  FlipLists_Prices, FlipLists_Updated, current = house.prices or {}, house.updated, house
   local names = {}
   for name, items in pairs(FlipLists_Data) do
     if name == "Flip Snipe" and house.snipe then items = house.snipe end  -- the same items, with caps
-    Auctionator.API.v1.CreateShoppingList("FlipLists", name, items)
-    table.insert(names, name .. " (" .. #items .. ")")
+    if name == "Flip Rising" then items = house.rising or {} end  -- this house's, capped at the 24h price
+    if #items > 0 then
+      Auctionator.API.v1.CreateShoppingList("FlipLists", name, items)
+      table.insert(names, name .. " (" .. #items .. ")")
+    end
   end
   table.sort(names)
   local from = FlipLists_Updated and (", " .. ruleset .. " " .. faction .. " AH data from " ..
@@ -490,6 +495,18 @@ if TooltipDataProcessor and Enum.TooltipDataType then
       if line.leftText == ITEM_SOULBOUND then exit, via = vendor, "Vendor" break end
     end
     if exit then tooltip:AddDoubleLine("Best exit", via .. " " .. Money(exit), 1, 0.82, 0, 1, 1, 1) end
+    -- From the hourly AH pull (ah_pull.py): how often it is listed under the snipe cap, and whether
+    -- someone camps it (taken within the hour) or it stays up for you (lasted). Then a fast price rise.
+    local d = current.deals and current.deals[id]
+    if d then
+      tooltip:AddDoubleLine("Snipe deals", (BreakUpLargeNumbers or tostring)(d[1]) .. " a day, " .. d[2] ..
+        "% taken, " .. d[3] .. "% lasted", 1, 0.82, 0, 1, 1, 1)
+    end
+    local r = current.risen and current.risen[id]
+    if r then
+      tooltip:AddDoubleLine("Rising", format("+%d%%, %s to %s", (r[2] / r[1] - 1) * 100, Money(r[1]), Money(r[2])),
+        1, 0.82, 0, 1, 1, 1)
+    end
   end)
 end
 
@@ -1214,8 +1231,9 @@ def main():
         if "^" in line:
             name, *items = line.split("^")
             lists[name] = items
-    # json.dumps gives a valid Lua string literal for these ASCII names
-    terms = lambda items: ", ".join(json.dumps(i) for i in items)
+    lists["Flip Rising"] = []  # filled per house in the addon (house.rising)
+    # json.dumps gives a valid Lua string literal, as long as it writes UTF-8 rather than \u escapes
+    terms = lambda items: ", ".join(json.dumps(i, ensure_ascii=False) for i in items)
     body = "".join(f"  [{json.dumps(n)}] = {{{terms(items)}}},\n" for n, items in lists.items())
     # Per house: Flip Snipe with that house's max prices, and its own price per item for Best exit
     # and the selling floor: the lower of listed and sold at, since sold at counts cancelled
@@ -1226,8 +1244,21 @@ def main():
         if not data:
             continue
         own = {i: int(min(v[0], v[1]) if v[0] else v[1]) for i, v in data["items"].items() if v[1]}
+        # Tooltip lines and the Flip Rising list: the snipe tracker's top items ({units a day, % taken,
+        # % lasted}) and prices rising fast ({week, 24h}). Rising is capped at its 24h price, so a buy never
+        # pays over the market. Gear the API cannot name ("item 1234") cannot be searched, so is left off.
+        items = data["items"]
+        snipe = {int(k): v for k, v in data.get("snipe", {}).items()}
+        hours = data.get("deal_hours", 0)
+        deals = deal_rows(items, snipe, hours)[:200] if hours else []
+        rising = rising_rows(items)
+        rising_terms = [f'"{item_name(i)}";;;;;;;;;{day / 10000:.4f}' for _, i, _, day, _ in rising
+                        if not item_name(i).startswith("item ")]
         houses += (f"  [{house}] = {{updated = {int(data['updated'])},\n"
                    f"    snipe = {{{terms(cap_skewed(lists['Flip Snipe'], data, source, where))}}},\n"
+                   f"    rising = {{{terms(rising_terms)}}},\n"
+                   f"    deals = {{{''.join(f'[{i}]={{{round(d)},{round(t * 100)},{round(l * 100)}}},' for _, i, d, t, l in deals)}}},\n"
+                   f"    risen = {{{''.join(f'[{i}]={{{w},{dy}}},' for _, i, w, dy, _ in rising)}}},\n"
                    f"    prices = {{{''.join(f'[{i}]={p},' for i, p in sorted(own.items()))}}}}},\n")
     ADDON.mkdir(parents=True, exist_ok=True)
     (ADDON / "FlipLists.toc").write_text(TOC)
