@@ -1215,6 +1215,7 @@ def cap_skewed(items, data, source, where):
         if seen:
             listed, sold_at, now, _, *day = own[max(seen, key=lambda i: own[i][3])]
             recent = day[0] if day else None  # summaries written before the 24h figure have 4 fields
+            now = day[1] if len(day) > 1 else now  # this hour's median, older summaries have only the cheapest
             low = min(p for p in ((recent,) if recent else (listed, sold_at)) + (now,) if p)  # now is 0 with nothing listed
             out.append(f"{term};;;;;;;;;{low * CAP / 10000:.4f}")
             mine += 1

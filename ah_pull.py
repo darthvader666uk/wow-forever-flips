@@ -343,7 +343,7 @@ def summarise(db, house):
     snaps = db.execute("SELECT COUNT(DISTINCT ts) FROM snap WHERE ts >= ?", (week,)).fetchone()[0]
     sale_hours = db.execute("SELECT COUNT(DISTINCT ts) FROM sold WHERE ts >= ?", (week,)).fetchone()[0]
     latest = db.execute("SELECT MAX(ts) FROM snap").fetchone()[0]
-    items = {}  # id -> [listed (median of hourly medians), sold at, now (lowest), sold per day, last 24h]
+    items = {}  # id -> [listed (median of hourly medians), sold at, now (lowest), sold per day, last 24h, now (median)]
     for item, meds in db.execute("SELECT item, GROUP_CONCAT(median) FROM snap WHERE ts >= ? GROUP BY item", (week,)):
         meds = sorted(map(int, meds.split(",")))
         items[item] = [meds[len(meds) // 2], None, None, 0]
@@ -356,8 +356,11 @@ def summarise(db, house):
     # this week. Waylaid Crate: Expert Parts went 2s to 70s in 12 days and the week figures kept its cap
     # at 23s, under every listing. None when nothing sold in the last day: the week figures are used.
     recent = day_market(db, latest - 86400)
+    # This hour's median listing too: the snipe caps use it rather than the single cheapest listing,
+    # which dragged 70 of 81 caps to 41-47% of market (same guard as the snipe deal tracker).
+    median = dict(db.execute("SELECT item, median FROM snap WHERE ts = ?", (latest,)))
     for item, v in items.items():
-        v.append(recent.get(item))
+        v += [recent.get(item), median.get(item)]
     deal_hours = db.execute("SELECT COUNT(DISTINCT ts) FROM sdeal WHERE ts >= ?", (week,)).fetchone()[0]
     snipe = {item: d for item, *d in db.execute(
         "SELECT item, SUM(units), SUM(profit), SUM(lasted), SUM(lasted_profit), SUM(taken) FROM sdeal "

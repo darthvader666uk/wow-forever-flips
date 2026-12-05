@@ -58,7 +58,7 @@ Every hour a GitHub Action pulls all 8 Forever auction houses from the Blizzard 
 
 - **Listed:** the typical listing price over the week
 - **Sold at:** what it actually sold for (worked out from listings that disappear between pulls)
-- **Now:** the cheapest listing in the latest pull
+- **Now:** the median listing in the latest pull (the single cheapest one dragged most caps under half the market)
 
 Snipe caps are 70% of the lowest of those, using the last 24 hours of listed and sold at when the item sold in that time (a week of history lags a market that jumps, and the cap ends up under every listing).
 
@@ -81,7 +81,7 @@ Five lists are added to Auctionator, and replaced on every login (so dont edit t
 
 | List | What it's for |
 |---|---|
-| Flip Snipe | 81 items that sell fast and dip often, each with a max price |
+| Flip Snipe | 27 items the snipe tracker shows actually getting deals that last, each with a max price |
 | Flip Vendor | One blank search that matches EVERY item, for buying things below what a merchant pays |
 | Flip Herbs | Herbs |
 | Flip Skinning | Leather, hides and scales |
