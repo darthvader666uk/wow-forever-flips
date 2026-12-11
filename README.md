@@ -81,7 +81,7 @@ Five lists are added to Auctionator, and replaced on every login (so dont edit t
 
 | List | What it's for |
 |---|---|
-| Flip Snipe | 27 items the snipe tracker shows actually getting deals that last, each with a max price |
+| Flip Snipe | 26 items the snipe tracker shows actually getting deals that last, each with a max price |
 | Flip Vendor | One blank search that matches EVERY item, for buying things below what a merchant pays |
 | Flip Herbs | Herbs |
 | Flip Skinning | Leather, hides and scales |
