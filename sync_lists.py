@@ -28,7 +28,8 @@ Tab.xml
 
 # Auctionator builds its list manager on its own ADDON_LOADED, so it is ready by PLAYER_LOGIN.
 # CreateShoppingList deletes a list of the same name first, so this is a clean replace.
-# POISONS: rogue poisons the Forever server will not buy, though item data gives a vendor price.
+# POISONS: items the Forever server will not buy, though item data gives a vendor price (rogue
+# poisons, Blinding Powder, and to be safe the 2g 50s event reagents).
 # Point Blank Sniper skips any item ID in its VendorBlacklist table, so add them there.
 MAIN = r"""local POISONS = {
   6947, 6949, 6950, 8926, 8927, 8928,     -- Instant Poison I-VI
@@ -37,6 +38,8 @@ MAIN = r"""local POISONS = {
   3775, 3776,                             -- Crippling Poison I-II
   5237, 6951, 9186,                       -- Mind-numbing Poison I-III
   217345, 217346, 217347, 226374, 234444, -- Sebacious, Numbing, Atrophic, Occult I-II
+  5530,                                   -- Blinding Powder (merchants refuse it, checked 11 Dec 2026)
+  273125, 273127, 273128, 273129, 273130, 273131, -- Lich's Index Finger and the other 2g 50s reagents (not checked)
 }
 
 local f = CreateFrame("Frame")
@@ -98,7 +101,7 @@ f:SetScript("OnEvent", function()
     for _, id in ipairs(POISONS) do
       if not tContains(blacklist, id) then table.insert(blacklist, id) end
     end
-    print("|cff00ff00Flip Lists:|r Point Blank Sniper now skips " .. #POISONS .. " rogue poisons")
+    print("|cff00ff00Flip Lists:|r Point Blank Sniper now skips " .. #POISONS .. " items merchants will not buy")
   end
 end)
 
