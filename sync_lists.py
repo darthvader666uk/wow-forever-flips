@@ -341,10 +341,12 @@ end
 local POISON = {}
 for _, id in ipairs(POISONS) do POISON[id] = true end
 
--- Vendor price: from Lists.lua (Blizzard item API via ah_pull.py, covers every item seen on
--- the AH), else the game's item cache, which only knows items you have seen.
+-- Vendor price: the game's own sell price for any item your client has seen, else Lists.lua
+-- (Blizzard item API via ah_pull.py, covers every item seen on the AH). The game wins: the API
+-- gives Blinding Powder 1s 25c, but the game shows no Sell Price and merchants refuse it.
 local function VendorPrice(id)
-  local p = FlipLists_Vendor and FlipLists_Vendor[id] or select(11, C_Item.GetItemInfo(id))
+  local name, _, _, _, _, _, _, _, _, _, sell = C_Item.GetItemInfo(id)
+  local p = name and sell or (FlipLists_Vendor and FlipLists_Vendor[id])
   return p and p > 0 and p or nil
 end
 
