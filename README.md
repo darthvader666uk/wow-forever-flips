@@ -59,6 +59,7 @@ Every hour a GitHub Action pulls all 8 Forever auction houses from the Blizzard 
 - **Listed:** the typical listing price over the week
 - **Sold at:** what it actually sold for (worked out from listings that disappear between pulls)
 - **Now:** the median listing in the latest pull (the single cheapest one dragged most caps under half the market)
+- **Exit:** what you'd have to undercut to resell, the price a quarter of the way through the listed units in the latest pull. Blasted Boar Lung's other figures read 56s to 1g 55s while about 500 were listed at 30-45s, so it bought lungs that only resold at 32s
 
 Snipe caps are 70% of the lowest of those, using the last 24 hours of listed and sold at when the item sold in that time (a week of history lags a market that jumps, and the cap ends up under every listing).
 
@@ -81,13 +82,22 @@ Five lists are added to Auctionator, and replaced on every login (so dont edit t
 
 | List | What it's for |
 |---|---|
-| Flip Snipe | 26 items the snipe tracker shows actually getting deals that last, each with a max price |
+| Flip Snipe | Built automatically on every release from the snipe tracker, up to 40 stackables with a max price each (see below) |
 | Flip Vendor | One blank search that matches EVERY item, for buying things below what a merchant pays |
 | Flip Herbs | Herbs |
 | Flip Skinning | Leather, hides and scales |
 | Flip Rising | Up to 20 items whose price is rising fast this week, each capped at its last-24h price. Buy and hold, so riskier than a snipe |
 
-The max price on Flip Snipe is **70% of the lowest of listed, sold at and now**. Taking the lowest of the three means a falling market doesnt catch you out (sold at can read high because cancelled listings look like sales).
+The max price on Flip Snipe is **70% of the lowest of listed, sold at, now and exit**. Taking the lowest means a falling market doesnt catch you out (sold at can read high because cancelled listings look like sales), and you always have at least a 36% margin over what you can resell for.
+
+An item gets on Flip Snipe when, on your house:
+- at least 25% of its deals are still there an hour later (nobody camps it)
+- listed and sold at are within 1.3x of each other (a big gap means the figures cant be trusted)
+- the week's price is no more than 2x today's (it isnt crashing)
+- at least 2g a day is winnable at the max price
+- the max price is 50s or less, so one buy doesnt eat all your gold
+
+Getting on takes a week of good deals, a crash drops it off at the next release. Gear is left out (random suffixes mix good and bad rolls under one price). In `lists.txt`, anything on the `Flip Snipe` line is pinned on, `Snipe never` keeps items off, and `Snipe max price` sets the 50s limit (in copper).
 
 Worked example, Iron Bar:
 - Market price 3s 61c, so the max is 70% of that = 2s 53c

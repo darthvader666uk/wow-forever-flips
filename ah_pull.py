@@ -108,6 +108,10 @@ def connect(house):
             db.execute(f"ALTER TABLE seen ADD COLUMN {column} INTEGER DEFAULT 0")
         except sqlite3.OperationalError:
             pass
+    try:  # snap.exit: the price that undercuts 3/4 of the listed units (exit_price)
+        db.execute("ALTER TABLE snap ADD COLUMN exit INTEGER")
+    except sqlite3.OperationalError:
+        pass
     if house != DEFAULT and db_path(DEFAULT).exists():  # vendor prices are the same everywhere
         db.execute("ATTACH ? AS src", (str(db_path(DEFAULT)),))
         db.execute("INSERT OR IGNORE INTO vendor SELECT * FROM src.vendor")
@@ -146,6 +150,19 @@ def vendor_prices(db, items, commodity_items):
     return known
 
 
+def exit_price(listings, total):
+    """What a resale has to undercut: the price reached a quarter of the way through this hour's
+    listed units (at least 20 units in, the addon's thin-listing guard), cheapest first. A 24h
+    market or median listing can sit far above it: Blasted Boar Lung read 56s-1g 55s while ~500
+    were listed at 30-45s, so its 47s cap bought lungs that resold at 32s."""
+    want, run = max(total / 4, min(20, total)), 0
+    for unit, qty in listings:
+        run += qty
+        if run >= want:
+            return unit
+    return listings[-1][0]
+
+
 def pull(house, db):
     last = (db.execute("SELECT value FROM meta WHERE key='last_modified'").fetchone() or [0])[0]
     items, commodities = fetch(house, "", last), fetch(house, "/commodities", last)
@@ -173,8 +190,8 @@ def pull(house, db):
             run += qty
             if run >= half:
                 break
-        summary.append((ts, item, listings[0][0], unit, total, len(listings)))
-    db.executemany("INSERT OR REPLACE INTO snap VALUES (?,?,?,?,?,?)", summary)
+        summary.append((ts, item, listings[0][0], unit, total, len(listings), exit_price(listings, total)))
+    db.executemany("INSERT OR REPLACE INTO snap (ts, item, min, median, qty, n, exit) VALUES (?,?,?,?,?,?,?)", summary)
     vendor = vendor_prices(db, by_item, {a["item"]["id"] for a in commodities[1]})
 
     # Listings under vendor price, and which of them were already there an hour ago: a deal
@@ -199,7 +216,7 @@ def pull(house, db):
     # sniped them, or cancelled). Profit is reselling at the market after the 5% cut. Deals listed and
     # bought between two pulls are never seen, so these are lower bounds. The market is also capped at
     # this hour's median listing, or a price that fell today makes every listing look like a deal.
-    median = {r[1]: r[3] for r in summary}
+    median = {r[1]: min(r[3], r[6]) for r in summary}  # and the exit price, what a buy can really be resold at
     market = {i: min(m, median[i]) for i, m in day_market(db, ts - 86400).items() if i in median}
     first = not db.execute("SELECT 1 FROM sdeal LIMIT 1").fetchone()  # backlog is noted, not counted
     cap = {i: m * CAP for i, m in market.items()}
@@ -267,7 +284,7 @@ def day_market(db, since):
 def snipe_names():
     """Item names on the Flip Snipe list in lists.txt."""
     line = next(l for l in blizzard.HERE.joinpath("lists.txt").read_text().splitlines() if l.startswith("Flip Snipe^"))
-    return [n.split(";")[0].strip('"') for n in line.split("^")[1:]]
+    return [n.split(";")[0].strip('"') for n in line.split("^")[1:] if n]
 
 
 def deal_rows(items, snipe, hours):
@@ -343,7 +360,7 @@ def summarise(db, house):
     snaps = db.execute("SELECT COUNT(DISTINCT ts) FROM snap WHERE ts >= ?", (week,)).fetchone()[0]
     sale_hours = db.execute("SELECT COUNT(DISTINCT ts) FROM sold WHERE ts >= ?", (week,)).fetchone()[0]
     latest = db.execute("SELECT MAX(ts) FROM snap").fetchone()[0]
-    items = {}  # id -> [listed (median of hourly medians), sold at, now (lowest), sold per day, last 24h, now (median)]
+    items = {}  # id -> [listed (median of hourly medians), sold at, now (lowest), sold per day, last 24h, now (median), exit]
     for item, meds in db.execute("SELECT item, GROUP_CONCAT(median) FROM snap WHERE ts >= ? GROUP BY item", (week,)):
         meds = sorted(map(int, meds.split(",")))
         items[item] = [meds[len(meds) // 2], None, None, 0]
@@ -358,9 +375,11 @@ def summarise(db, house):
     recent = day_market(db, latest - 86400)
     # This hour's median listing too: the snipe caps use it rather than the single cheapest listing,
     # which dragged 70 of 81 caps to 41-47% of market (same guard as the snipe deal tracker).
-    median = dict(db.execute("SELECT item, median FROM snap WHERE ts = ?", (latest,)))
+    median, exits = {}, {}
+    for item, med, ex in db.execute("SELECT item, median, exit FROM snap WHERE ts = ?", (latest,)):
+        median[item], exits[item] = med, ex
     for item, v in items.items():
-        v += [recent.get(item), median.get(item)]
+        v += [recent.get(item), median.get(item), exits.get(item)]
     deal_hours = db.execute("SELECT COUNT(DISTINCT ts) FROM sdeal WHERE ts >= ?", (week,)).fetchone()[0]
     snipe = {item: d for item, *d in db.execute(
         "SELECT item, SUM(units), SUM(profit), SUM(lasted), SUM(lasted_profit), SUM(taken) FROM sdeal "

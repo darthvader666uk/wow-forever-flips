@@ -1221,7 +1221,8 @@ def cap_skewed(items, data, source, where):
             listed, sold_at, now, _, *day = own[max(seen, key=lambda i: own[i][3])]
             recent = day[0] if day else None  # summaries written before the 24h figure have 4 fields
             now = day[1] if len(day) > 1 else now  # this hour's median, older summaries have only the cheapest
-            low = min(p for p in ((recent,) if recent else (listed, sold_at)) + (now,) if p)  # now is 0 with nothing listed
+            exit_ = day[2] if len(day) > 2 else None  # the price a resale has to undercut (ah_pull.exit_price)
+            low = min(p for p in ((recent,) if recent else (listed, sold_at)) + (now, exit_) if p)  # now is 0 with nothing listed
             out.append(f"{term};;;;;;;;;{low * CAP / 10000:.4f}")
             mine += 1
         else:
@@ -1231,16 +1232,54 @@ def cap_skewed(items, data, source, where):
     return out
 
 
+SNIPE_MAX = 40  # most items on an automatic Flip Snipe list
+
+
+def commodity_items():
+    """Stackable items (the AH's commodities), from the vendor table ah_pull.py fills for every item it sees."""
+    with sqlite3.connect(db_path(DEFAULT)) as db:
+        return {i for (i,) in db.execute("SELECT item FROM vendor WHERE commodity = 1")}
+
+
+def auto_snipe(data, pins, never, budget, commodities):
+    """Flip Snipe for one house, rebuilt every release from the snipe tracker and this hour's listings.
+    The caps already leave a 36% margin over the exit price (70% of the lowest of 24h market, median
+    and exit), so an item is in when: 25%+ of its deals last an hour, listed and sold at are within
+    1.3x, the week's price is no more than 2x today's (not crashing), 2g+ a day is winnable at the cap
+    and the cap is within budget. Getting on takes a week of lasting deals, a crash or gap drops it at
+    the next release. Stackables only: gear's random suffixes mix good and bad rolls under one item ID,
+    so its "deals" are often worse rolls. Pins are always on (still capped), never is always off.
+    Returns list terms."""
+    items, hours = data["items"], data.get("deal_hours", 0)
+    rows = []
+    for k, (units, _, lasted, _, _) in data.get("snipe", {}).items():
+        v = items.get(int(k)) or items.get(k)
+        if int(k) not in commodities or not (v and len(v) > 6 and units and v[0] and v[1] and v[4] and v[6]):
+            continue
+        listed, sold_at, _, per_day, day, med, exit_ = v[:7]
+        cap = CAP * min(p for p in (day, med, exit_) if p)
+        win = min(units * 24 / hours * lasted / units, per_day) * (min(exit_, day) * 0.95 - cap) / 10000
+        if (lasted / units >= 0.25 and max(listed, sold_at) / min(listed, sold_at) <= 1.3
+                and max(listed, sold_at) / day <= 2 and win >= 2 and cap <= budget):
+            rows.append((win, int(k)))
+    names = [item_name(i) for _, i in sorted(rows, reverse=True)]  # named only once they pass: fewer API calls
+    picked = [n for n in names if not n.startswith("item ") and n not in never][:SNIPE_MAX]
+    return pins + [json.dumps(n, ensure_ascii=False) for n in picked if json.dumps(n, ensure_ascii=False) not in pins]
+
+
 def main():
     lists = {}
     for line in SOURCE.read_text().splitlines():
         if "^" in line:
             name, *items = line.split("^")
-            lists[name] = items
+            lists[name] = [i for i in items if i]
+    never = {t.strip('"') for t in lists.pop("Snipe never", [])}
+    budget = int((lists.pop("Snipe max price", None) or ["5000"])[0])
+    pins = lists["Flip Snipe"]
+    commodities = commodity_items()
     lists["Flip Rising"] = []  # filled per house in the addon (house.rising)
     # json.dumps gives a valid Lua string literal, as long as it writes UTF-8 rather than \u escapes
     terms = lambda items: ", ".join(json.dumps(i, ensure_ascii=False) for i in items)
-    body = "".join(f"  [{json.dumps(n)}] = {{{terms(items)}}},\n" for n, items in lists.items())
     # Per house: Flip Snipe with that house's max prices, and its own price per item for Best exit
     # and the selling floor: the lower of listed and sold at, since sold at counts cancelled
     # pricey listings and can read 10x high. Houses with no data yet are left out (no caps).
@@ -1249,7 +1288,10 @@ def main():
         data, source = load_summary(house)
         if not data:
             continue
-        own = {i: int(min(v[0], v[1]) if v[0] else v[1]) for i, v in data["items"].items() if v[1]}
+        # The exit price too (7th field), so Best exit, the selling floor and the Herbs/Skinning % never
+        # sit above what the live listings say a resale can get
+        own = {i: int(min(p for p in (v[0], v[1], v[6] if len(v) > 6 else None) if p))
+               for i, v in data["items"].items() if v[1]}
         # Tooltip lines and the Flip Rising list: the snipe tracker's top items ({units a day, % taken,
         # % lasted}) and prices rising fast ({week, 24h}). Rising is capped at its 24h price, so a buy never
         # pays over the market. Gear the API cannot name ("item 1234") cannot be searched, so is left off.
@@ -1260,12 +1302,16 @@ def main():
         rising = rising_rows(items)
         rising_terms = [f'"{item_name(i)}";;;;;;;;;{day / 10000:.4f}' for _, i, _, day, _ in rising
                         if not item_name(i).startswith("item ")]
+        snipe_list = auto_snipe(data, pins, never, budget, commodities) if hours >= 24 else pins
+        if house == DEFAULT:
+            lists["Flip Snipe"] = snipe_list  # the fallback for houses with no data yet
         houses += (f"  [{house}] = {{updated = {int(data['updated'])},\n"
-                   f"    snipe = {{{terms(cap_skewed(lists['Flip Snipe'], data, source, where))}}},\n"
+                   f"    snipe = {{{terms(cap_skewed(snipe_list, data, source, where))}}},\n"
                    f"    rising = {{{terms(rising_terms)}}},\n"
                    f"    deals = {{{''.join(f'[{i}]={{{round(d)},{round(t * 100)},{round(l * 100)}}},' for _, i, d, t, l in deals)}}},\n"
                    f"    risen = {{{''.join(f'[{i}]={{{w},{dy}}},' for _, i, w, dy, _ in rising)}}},\n"
                    f"    prices = {{{''.join(f'[{i}]={p},' for i, p in sorted(own.items()))}}}}},\n")
+    body = "".join(f"  [{json.dumps(n)}] = {{{terms(items)}}},\n" for n, items in lists.items())
     ADDON.mkdir(parents=True, exist_ok=True)
     (ADDON / "FlipLists.toc").write_text(TOC)
     (ADDON / "FlipLists.lua").write_text(MAIN)
