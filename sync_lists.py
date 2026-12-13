@@ -6,7 +6,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-from ah_pull import CAP, DEFAULT, HOUSES, db_path, deal_rows, load_summary, rising_rows
+from ah_pull import CAP, DEFAULT, HOUSES, db_path, deal_rows, falling_rows, load_summary, rising_rows
 from blizzard import item_ids, item_name, money
 
 HERE = Path(__file__).parent
@@ -512,6 +512,11 @@ if TooltipDataProcessor and Enum.TooltipDataType then
       tooltip:AddDoubleLine("Rising", format("+%d%%, %s to %s", (r[2] / r[1] - 1) * 100, Money(r[1]), Money(r[2])),
         1, 0.82, 0, 1, 1, 1)
     end
+    local fl = current.falling and current.falling[id]
+    if fl then
+      tooltip:AddDoubleLine("Falling", format("-%d%%, %s to %s", (1 - fl[2] / fl[1]) * 100, Money(fl[1]), Money(fl[2])),
+        1, 0.82, 0, 1, 0.33, 0.33)
+    end
   end)
 end
 
@@ -753,6 +758,27 @@ local function Log(text)
   if logFrame then logFrame:AddMessage(line) end
 end
 
+-- Prices falling fast (house.falling, {week, 24h}) on what you hold: bags, bank, live auctions and
+-- ledger buys not sold yet. One red line each in the Flips tab on login and /reload, not saved to
+-- the log, so the warning stays current instead of piling up old ones.
+local function PriceDrops()
+  local db, bags = FlipListsDB, BagCounts()
+  local buys, sales = ByItem(db.buys), ByItem(db.sales)
+  for id, p in pairs(current.falling or {}) do
+    local unsold, cost = 0, 0
+    if buys[id] then unsold, cost = select(5, Match(buys[id], sales[id] or {})) end
+    local n = max(Owned(id, bags), unsold)
+    if n > 0 then
+      local item = Item:CreateFromItemID(id)
+      item:ContinueOnItemLoad(function()
+        logFrame:AddMessage(format("|cffff3333PRICE DROP: you hold %d %s|cffff3333%s, market now %s (-%d%%)|r", n,
+          item:GetItemLink() or ("item " .. id), unsold > 0 and (", paid " .. Money(cost / unsold)) or "",
+          Money(p[2]), (1 - p[2] / p[1]) * 100))
+      end)
+    end
+  end
+end
+
 local logStart = CreateFrame("Frame")
 logStart:RegisterEvent("PLAYER_LOGIN")
 logStart:SetScript("OnEvent", function()
@@ -763,6 +789,7 @@ logStart:SetScript("OnEvent", function()
     logFrame = FindLogTab()
     if not logFrame then return end
     for _, line in ipairs(FlipListsDB.log) do logFrame:AddMessage("|cff999999" .. line .. "|r") end
+    PriceDrops()
   end)
 end)
 
@@ -1300,6 +1327,7 @@ def main():
         hours = data.get("deal_hours", 0)
         deals = deal_rows(items, snipe, hours)[:200] if hours else []
         rising = rising_rows(items)
+        falling = falling_rows(items)  # {week, 24h}: the addon warns about these if you hold any
         rising_terms = [f'"{item_name(i)}";;;;;;;;;{day / 10000:.4f}' for _, i, _, day, _ in rising
                         if not item_name(i).startswith("item ")]
         snipe_list = auto_snipe(data, pins, never, budget, commodities) if hours >= 24 else pins
@@ -1310,6 +1338,7 @@ def main():
                    f"    rising = {{{terms(rising_terms)}}},\n"
                    f"    deals = {{{''.join(f'[{i}]={{{round(d)},{round(t * 100)},{round(l * 100)}}},' for _, i, d, t, l in deals)}}},\n"
                    f"    risen = {{{''.join(f'[{i}]={{{w},{dy}}},' for _, i, w, dy, _ in rising)}}},\n"
+                   f"    falling = {{{''.join(f'[{i}]={{{w},{dy}}},' for _, i, w, dy, _ in falling)}}},\n"
                    f"    prices = {{{''.join(f'[{i}]={p},' for i, p in sorted(own.items()))}}}}},\n")
     body = "".join(f"  [{json.dumps(n)}] = {{{terms(items)}}},\n" for n, items in lists.items())
     ADDON.mkdir(parents=True, exist_ok=True)

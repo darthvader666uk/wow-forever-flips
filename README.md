@@ -73,6 +73,7 @@ Same hourly data, on a web page, for all 8 houses (so you can check it on your p
 
 - **Snipe tracker:** which items actually get listed under 70% of the market, how often, and IF someone camps them. Taken = gone within the hour, so someone is sniping it. Lasted = still there an hour later, so it's yours to win
 - **Rising:** items selling 100+ a day where the last 24 hours price is 30% or more over the week's (handy for spotting a crate going from 2s to 70s before everyone else does..)
+- **Falling:** the other way round, items selling 100+ a day where the last 24 hours price is 40% or more under the week's, biggest drop first
 
 The Flip Snipe items that had no deals at all are listed under the tracker, they are the first ones out when the list gets re-ranked.
 
@@ -185,6 +186,16 @@ A Flips chat tab is made for you on first login. Every snipe you buy is logged t
 ```
 
 The last 60 lines come back (greyed out) after a reload. Item tooltips get a Best exit line too: the higher of our AH price after the cut and the merchant price. Items on the deals page also get a Snipe deals line (how many a day get listed under the cap, and how many are taken or last) and a Rising line (how far the price has climbed this week).
+
+## Price drop warnings
+
+I bought 21 Sealed Expert's Writ at 49s 89c and, a day later, they were going for about 10s.. So now on every login and `/reload` the addon checks what you hold (bags, bank, live auctions and anything in your ledger you have not sold yet) against the Falling list for your house, and puts a red line in the Flips tab for each hit:
+
+```
+PRICE DROP: you hold 21 [Sealed Expert's Writ], paid 49s 89c, market now 14s 99c (-77%)
+```
+
+The item tooltip gets a Falling line too (how far it has dropped, week price to last 24h). It only warns, it wont sell anything for you. IF the price is still falling, selling now and taking the loss can beat holding (but sometimes it bounces back, so it is your call).
 
 ## Exporting
 

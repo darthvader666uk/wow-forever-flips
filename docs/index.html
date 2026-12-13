@@ -53,6 +53,10 @@ button { font:inherit; font-size:.85rem; padding:.2rem .6rem; cursor:pointer; }
   <p class="meta">24 hour price at least 30% over the week's, on items selling 100+ a day. Pays if it keeps rising, costs if it falls back.</p>
   <div class="scroll" id="rising"></div>
 
+  <h2>Falling</h2>
+  <p class="meta">24 hour price at least 40% under the week's, on items selling 100+ a day, biggest drop first. Holding any? The addon warns you on login.</p>
+  <div class="scroll" id="falling"></div>
+
   <p class="meta" style="margin-top:2rem"><button type="button" id="key"></button></p>
 </main>
 <script>
@@ -90,7 +94,7 @@ async function show(house) {
   localStorage.setItem("fliplists-house", house);
   $("houses").innerHTML = [...HOUSES].map(([h, n]) =>
     `<a href="#${h}"${h === house ? ' class="cur"' : ""}>${esc(n)}</a>`).join("");
-  ["tracker", "tracker-note", "idle", "rising", "buy"].forEach(id => $(id).innerHTML = "");  // no stale house left on screen
+  ["tracker", "tracker-note", "idle", "rising", "falling", "buy"].forEach(id => $(id).innerHTML = "");  // no stale house left on screen
   $("status").textContent = "Loading…";
   const res = await fetch(`${RAW}deals-${house}.json`, {cache: "no-cache"}).catch(() => null);
   const d = res && res.ok ? await res.json() : null;
@@ -103,6 +107,8 @@ async function show(house) {
   $("idle").textContent = d.idle.length ? `On Flip Snipe with no deals in ${d.deal_hours} hours (${d.idle.length}): ${d.idle.join(", ")}` : "";
   $("rising").innerHTML = table(["Item", "Week", "Last 24h", "Up", "Sold a day"],
     d.rising.map(r => [item(r), money(r.week), money(r.day), pct(r.day / Math.max(1, r.week) - 1), num(r.per_day)]));
+  $("falling").innerHTML = table(["Item", "Week", "Last 24h", "Down", "Sold a day"],
+    (d.falling || []).map(r => [item(r), money(r.week), money(r.day), pct(1 - r.day / Math.max(1, r.week)), num(r.per_day)]));
   mine(house);
 }
 

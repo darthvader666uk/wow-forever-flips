@@ -311,6 +311,20 @@ def rising_rows(items, top=20):
     return sorted(rows, reverse=True)[:top]
 
 
+def falling_rows(items):
+    """Prices falling fast, biggest drop first: (drop, item, week price, 24h price, sold a day). The 24h price
+    40%+ under the week's, on items selling 100+ a day (Sealed Expert's Writ went 64s to 15s in a day). Week is
+    the lower of listed and sold at, like rising_rows (sold at counts cancelled pricey listings).
+    Shared by the Pages site and the addon's warning on what you hold."""
+    rows = []
+    for i, v in items.items():
+        week = min(v[0], v[1]) if v[0] and v[1] else 0
+        day = v[4] if len(v) > 4 else None
+        if week and day and v[3] >= 100 and day <= week * 0.6:
+            rows.append((1 - day / week, i, week, day, v[3]))
+    return sorted(rows, reverse=True)
+
+
 def write_deals(db, house, items, snipe, hours, recent):
     """deals-<house>.json on the ah-data branch, for the Pages site (docs/index.html): the snipe tracker
     ranking and prices rising fast. Listings under the snipe cap in the latest pull (buy now) are the
@@ -345,8 +359,11 @@ def write_deals(db, house, items, snipe, hours, recent):
     idle = [n for n in snipe_names() if not dealt & set(blizzard.item_ids(n))] if hours else []
     rising = [{"id": i, "name": name(i), "week": week, "day": day, "per_day": round(per_day)}
               for _, i, week, day, per_day in rising_rows(items)]
+    falling = [{"id": i, "name": name(i), "week": week, "day": day, "per_day": round(per_day)}
+               for _, i, week, day, per_day in falling_rows(items)[:40]]
     deals_path(house).write_text(json.dumps({"updated": latest, "house": house, "name": HOUSES[house], "cap": CAP,
-                                             "deal_hours": hours, "tracker": tracker, "idle": idle, "rising": rising},
+                                             "deal_hours": hours, "tracker": tracker, "idle": idle, "rising": rising,
+                                             "falling": falling},
                                             separators=(",", ":")))
     if os.environ.get("DEALS_KEY"):
         deals_path(house, True).write_text(seal(json.dumps({"updated": latest, "house": house, "buy_now": buy},
