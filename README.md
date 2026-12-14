@@ -139,13 +139,19 @@ NOT BOUGHT reasons:
 | The purchase failed | Most likely someone got there first |
 | Anything else | The game's own message (not enough gold etc.) |
 
+**Live check before you buy.** The snipe caps come from the last release, so they can be a few hours old. IF the price has crashed since, the "deal" is really just the market price (I bought 32 Torn Bear Pelt at 1s 03c thinking they were worth 2s 69c, the market had dropped to about 1s 10c..). So on the resale lists (Flip Snipe, Flip Herbs, Flip Skinning), once the Buy panel has loaded the listings, the snipe has to be at least 30% under the live market (the price a quarter of the way through everything else listed). If it isnt, Buy greys out and says Not a deal, the scan skips that item for 10 minutes, and the Flips tab tells you why:
+
+```
+Not a deal: [Torn Bear Pelt] at 1s 0c, live market 1s 35c (25% under, needs 30%). Skipped for 10 min.
+```
+
 ## Selling
 
 When you put a stack in Auctionator's Selling tab, FlipLists checks the price before you press Post:
 
 1. **Undercut the cheapest listing** by your Auctionator undercut (I use Set Value 1c)
 2. **Skip thin listings.** If the cheapest few listings hold fewer units than you're posting (20 at a Min), they will sell in minutes anyway, so it undercuts the first real one past them
-3. **Skip dumps.** Anything under 80% of the market price is someone dumping stock, so it's skipped and you never post below that line
+3. **Skip dumps.** Anything under 80% of the market price is someone dumping stock, so it's skipped and you never post below that line. The market price is the lower of ours (from the last release, so it can be a few hours old) and the live listings a quarter of the way in, so IF the price has really crashed since, it follows it down instead of posting way over everyone
 4. **Never jump past your own listing.** If you already have one up, it matches it
 5. **Never sell at a loss.** It wont go below break-even on what you paid (after the 5% cut), or below what a merchant would pay
 
@@ -176,6 +182,8 @@ Where to see it:
 - **Minimap button** (the gold coin): click for Flips, right-click to export, drag it around the minimap to move it
 
 At the top you get your flip profit, looted sales and what your held stock is worth. Each row is an item with bought, sold, held and profit, and anything you sold shows first so losses never hide at the bottom.
+
+**Buy review** (the button at the bottom of the `/flips` window, `/flips review`, or Esc → Options → AddOns → Flip Lists) flips it round to check IF your buying is actually working. Each item you bought shows what you paid on average, what it's worth now, how many you still hold, and a Result: flip profit plus your held stock at today's price minus what it cost. Worst first, so a crash on something you're sitting on (my 21 Sealed Expert's Writ at 49s 89c, now worth about 8s..) is right at the top.
 
 ## Flips chat tab
 

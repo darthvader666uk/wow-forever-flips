@@ -282,7 +282,7 @@ local function MakeView(parent, top, maxRows, buttonTopRight)
   view.summary:SetJustifyH("LEFT")
 
   local headY = top - 30
-  for i, cell in ipairs(Cells(parent, headY, "GameFontNormal")) do cell:SetText(COLS[i][1]) end
+  view.head = Cells(parent, headY, "GameFontNormal")  -- Fill sets the titles (they change in Buy review)
   local line = parent:CreateTexture(nil, "ARTWORK")
   line:SetColorTexture(1, 0.82, 0, 0.35)
   line:SetPoint("TOPLEFT", LEFT, headY - ROW_H - 1)
@@ -319,6 +319,7 @@ local function MakeView(parent, top, maxRows, buttonTopRight)
   view.footer = parent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   view.footer:SetPoint("TOPRIGHT", parent, "TOPLEFT", LEFT + WIDTH, headY - ROW_H - 10 - maxRows * ROW_H)
   view.footer:SetJustifyH("RIGHT")
+  view.bottomY = headY - ROW_H - 6 - maxRows * ROW_H
 
   -- ReloadUI() is protected on Forever, but a secure button clicked by you may run /reload as
   -- macro text. Secure frames cannot be created in combat, so skip the button then.
@@ -412,43 +413,64 @@ end
 
 local waiting = {}  -- views showing "item 1234" for names the client has not loaded yet
 
+-- Buy review (the window's Buy review button, /flips review, or the options panel): what each
+-- buy did for you, worst first. Paid = average buy price, Now = best exit after the cut, Result =
+-- flip profit plus the units you still hold at Now against what they cost, so a crash on held
+-- stock shows up (seen 2026-12-13: 21 Sealed Expert's Writ bought at 49s 89c, worth 8s).
+local REVIEW_COLS = {"Item", "Paid", "Now", "Held", "Result"}
+
 local function Fill(view)
   waiting[view] = nil
+  local review = view.review
+  for i, cell in ipairs(view.head) do cell:SetText(review and REVIEW_COLS[i] or COLS[i][1]) end
   -- Bought on the AH, sold on the AH or to a vendor (the vendor-flip scan)
   local db = FlipListsDB or {}
   local bought = ByItem(db.buys)
   local sold, unknown = ByItem(db.sales)
-  local items, total, gathered, stock = {}, 0, unknown, 0
+  local items, total, gathered, stock, change = {}, 0, unknown, 0, 0
   local bags = BagCounts()
   local ids = {}
   for id in pairs(bought) do ids[id] = true end
   for id in pairs(sold) do ids[id] = true end
   for id in pairs(ids) do
-    local b, s, profit, looted, held = Match(bought[id] or {}, sold[id] or {})
+    local b, s, profit, looted, held, cost = Match(bought[id] or {}, sold[id] or {})
+    local each = held > 0 and cost / held  -- what each unsold unit cost, before the cap below
     total, gathered = total + profit, gathered + looted
     -- Bought minus sold misses items opened, used, worn or destroyed: cap at what you own
     if held > 0 then held = min(held, Owned(id, bags)) end
-    if s > 0 or held > 0 then
+    if (s > 0 or held > 0) and (b > 0 or not review) then
       local exit, via, ah, vendor = BestExit(id)
       if held > 0 and exit then stock = stock + held * exit end
-      table.insert(items, {profit, id, b, s, held, exit, via, ah, vendor})
+      local spent = 0
+      for _, r in ipairs(bought[id] or {}) do spent = spent + r[2] * r[3] end
+      local diff = held > 0 and exit and held * (exit - each) or 0
+      change = change + diff
+      table.insert(items, {profit, id, b, s, held, exit, via, ah, vendor, b > 0 and spent / b, profit + diff})
     end
   end
   -- Sold items first, best to worst, so a losing flip never drops off the bottom.
   -- Items not sold yet come after, and are the ones cut when rows run out.
   table.sort(items, function(a, b)
+    if review and a[11] ~= b[11] then return a[11] < b[11] end
+    if review then return a[2] < b[2] end
     if (a[4] > 0) ~= (b[4] > 0) then return a[4] > 0 end
     if a[1] ~= b[1] then return a[1] > b[1] end
     return a[2] < b[2]
   end)
 
-  view.summary:SetText("|cffffd100Flip profit:|r " .. Money(total) ..
-    "      |cffffd100Looted sales:|r " .. Money(gathered) ..
-    "      |cffffd100Held stock worth:|r " .. Money(stock))
+  if review then
+    view.summary:SetText("|cffffd100Flip profit:|r " .. Money(total) ..
+      "      |cffffd100Held stock vs cost:|r " .. Money(change) ..
+      "      |cffffd100Together:|r " .. Money(total + change))
+  else
+    view.summary:SetText("|cffffd100Flip profit:|r " .. Money(total) ..
+      "      |cffffd100Looted sales:|r " .. Money(gathered) ..
+      "      |cffffd100Held stock worth:|r " .. Money(stock))
+  end
   for r, row in ipairs(view.rows) do
     local item = items[r]
     if item then
-      local profit, id, b, s, held = unpack(item)
+      local profit, id, b, s, held, exit, _, _, _, paid, result = unpack(item)
       -- Forever has no global GetItemInfo, only C_Item. Uncached names fill in on the next open.
       local name, _, quality = C_Item.GetItemInfo(id)
       if name and quality then
@@ -459,6 +481,9 @@ local function Fill(view)
         waiting[view] = true
       end
       local values = {name or ("item " .. id), b, s, held > 0 and held or "", s > 0 and Money(profit) or "-"}
+      if review then
+        values = {values[1], paid and Money(paid) or "-", exit and Money(exit) or "-", values[4], Money(result)}
+      end
       for i, cell in ipairs(row.cells) do cell:SetText(values[i]) end
     else
       for _, cell in ipairs(row.cells) do cell:SetText("") end
@@ -469,7 +494,7 @@ local function Fill(view)
   end
   local hidden = #items - view.maxRows
   local more = hidden > 0 and (hidden .. (hidden == 1 and " more item" or " more items") .. " not shown.  ") or ""
-  view.footer:SetText(more .. "Live: AH sales count once you take the mail")
+  view.footer:SetText(more .. (review and "Worst first" or "Live: AH sales count once you take the mail"))
 end
 
 -- When item names arrive, refill any visible view that was waiting on them (once, 0.3s later,
@@ -539,6 +564,7 @@ local function Build()
     title:SetPoint("TOP", 0, -5)
   end
   title:SetText("Flips")
+  report.title = title
 
   -- The template's Inset is a child frame drawn over the window's own text, so text goes on
   -- a child frame of its own, above the Inset.
@@ -547,11 +573,26 @@ local function Build()
   content:SetFrameLevel(report:GetFrameLevel() + 10)
 
   view = MakeView(content, -34, WINDOW_ROWS)
+  view.review = false
+  report.mode = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
+  report.mode:SetSize(110, 22)
+  report.mode:SetPoint("TOPLEFT", LEFT + 146, view.bottomY)
+  report.mode:SetScript("OnClick", function()
+    view.review = not view.review
+    report.title:SetText(view.review and "Buy review" or "Flips")
+    report.mode:SetText(view.review and "Back to Flips" or "Buy review")
+    Fill(view)
+  end)
 end
 
-local function ToggleFlips()
-  if report and report:IsShown() then return report:Hide() end
+-- review: true opens Buy review, false or nil the plain Flips table
+local function ToggleFlips(review)
+  review = review or false
+  if report and report:IsShown() and view.review == review then return report:Hide() end
   if not report then Build() end
+  view.review = review
+  report.title:SetText(review and "Buy review" or "Flips")
+  report.mode:SetText(review and "Back to Flips" or "Buy review")
   Fill(view)
   report:Show()
 end
@@ -603,7 +644,7 @@ end
 SLASH_FLIPLISTS1 = "/flips"
 SlashCmdList.FLIPLISTS = function(msg)
   if (msg or ""):lower():match("^%s*export") then return ExportCSV() end
-  ToggleFlips()
+  ToggleFlips((msg or ""):lower():match("^%s*review") ~= nil)
 end
 
 -- Minimap button: click opens Flips, drag moves it around the minimap ring. Its angle and
@@ -679,9 +720,14 @@ local function SettingsPanel()
   btn:SetSize(200, 24)
   btn:SetText("Export Flips (CSV)")
   btn:SetScript("OnClick", ExportCSV)
+  local rev = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+  rev:SetPoint("LEFT", btn, "RIGHT", 8, 0)
+  rev:SetSize(200, 24)
+  rev:SetText("Buy review")
+  rev:SetScript("OnClick", function() ToggleFlips(true) end)
   local hint = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
   hint:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 0, -8)
-  hint:SetText("Every buy and sale in your Flips ledger. Also: /flips export")
+  hint:SetText("Export: every buy and sale in your Flips ledger (/flips export). Buy review: what each buy did for you, worst first (/flips review)")
   -- Realm type, one tickbox each (only one stays ticked). Saved per character, applied at once.
   local rs = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
   rs:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 0, -24)
@@ -859,6 +905,62 @@ if PointBlankSniperBuyFrameMixin then
   end)
 end
 
+-- The live market of a commodity from its loaded search results: the price a quarter of the way
+-- through the listed units, at least 20 in (ah_pull.exit_price), leaving out the first skip units
+-- (the ones a snipe is about to buy). nil when fewer than 20 are left to judge by.
+local function LiveMarket(itemID, skip)
+  local rows, total = {}, 0
+  for i = 1, C_AuctionHouse.GetNumCommoditySearchResults(itemID) or 0 do
+    local r = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
+    if not r then break end
+    local q = r.quantity - min(skip, r.quantity)
+    skip = skip - (r.quantity - q)
+    if q > 0 then rows[#rows + 1], total = {r.unitPrice, q}, total + q end
+  end
+  if total < 20 then return end
+  local want, run = max(total / 4, 20), 0
+  for _, r in ipairs(rows) do
+    run = run + r[2]
+    if run >= want then return r[1] end
+  end
+end
+
+-- Live check before a snipe. Caps come from the last release, hours old, so a price that crashed
+-- since still looks cheap (seen 2026-12-13: Torn Bear Pelt bought at 1s 03c against a 2s 69c best
+-- exit, while the live market was about 1s 10c). Once PBS's Buy panel has the item's listings, the
+-- cheapest row must be at least 30% under the live market of the rest. If not, Buy is greyed out,
+-- the scan skips the item for 10 minutes and the Flips tab says why. Resale lists only: Flip Vendor
+-- buys against the merchant price and Flip Rising pays up on purpose. Commodities only.
+local LIVE_CAP, SKIP_FOR = 0.7, 600
+local skipUntil = {}  -- itemID -> GetTime() when the scan may show it again
+if PointBlankSniperBuyFrameMixin then
+  hooksecurefunc(PointBlankSniperBuyFrameMixin, "UpdateBuyState", function(self)
+    local r, key = self.resultInfo, self.expectedItemKey
+    if not (r and key and self.info and self.info.isCommodity and self.BuyButton:IsEnabled()) then return end
+    local list = PointBlankSniper.Config.Get(PointBlankSniper.Config.Options.CURRENT_LIST) or ""
+    if not list:match("^Flip ") or list == "Flip Vendor" or list == "Flip Rising" then return end
+    local live = LiveMarket(key.itemID, self.ghostCount or r.quantity)
+    if not live or r.unitPrice <= live * LIVE_CAP then return end
+    self.BuyButton:Disable()
+    self.BuyButton:SetText("Not a deal")
+    local _, link = C_Item.GetItemInfo(key.itemID)
+    ;(logFrame or DEFAULT_CHAT_FRAME):AddMessage(format("|cffff9900Not a deal:|r %s at %s, live market %s " ..
+      "(%d%% under, needs 30%%). Skipped for 10 min.", link or ("item " .. key.itemID), Money(r.unitPrice),
+      Money(live), max(0, (1 - r.unitPrice / live) * 100)))
+    skipUntil[key.itemID] = GetTime() + SKIP_FOR
+    Restart(FAST, starts)
+  end)
+end
+if PointBlankSniperListScannerKeyCacheMixin then
+  hooksecurefunc(PointBlankSniperListScannerKeyCacheMixin, "ScanItemKeyResults", function(self)
+    local now = GetTime()
+    for i = #(self.results or {}), 1, -1 do
+      local key = self.results[i].itemKey
+      if key and (skipUntil[key.itemID] or 0) > now then table.remove(self.results, i) end
+    end
+  end)
+end
+
 -- What the game says when a buy fails, with a plainer reason for the vague ones
 local BUY_ERRORS = {}
 for name, why in pairs({
@@ -918,8 +1020,9 @@ end)
 --    hold fewer units between them than you are posting (at least THIN), undercut the first
 --    row past them instead.
 -- 2. Dumps: someone selling cheap is what a snipe buys from, so do not follow them down. Rows
---    under MARKET (80%) of your own market price (FlipLists_Prices, the lower of listed and sold
---    at over 7 days) are skipped, and the price never goes under that line. Seen 2026-11-22:
+--    under MARKET (80%) of the market price are skipped, and the price never goes under that line.
+--    The market is the lower of your own (FlipLists_Prices, from the last release) and the live
+--    listings a quarter of the way in, so a real crash moves the line down. Seen 2026-11-22:
 --    crates sold at 3s56 into a dump while they sell at 14s80.
 -- 3. Floor: never below break-even on what the unsold units cost you (after the 5% cut), or
 --    below what a merchant would pay. Gear gets the floor only (every listing is one item).
@@ -973,11 +1076,20 @@ local function PriceCommodity(self, itemID)
   local price = self.Price:GetAmount()
   local notes, ahead, base = {}, 0, nil
   local thin = max(THIN, self.Quantity and self.Quantity:GetNumber() or 0)
-  local market = FlipLists_Prices and FlipLists_Prices[itemID]
-  local mfloor, dumped, first = market and math.ceil(market * MARKET) or 0, 0, nil
+  local rows = {}
   for i = 1, n do
     local r = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, i)
     if not r then break end
+    rows[#rows + 1] = r
+  end
+  -- The release's market price can be hours old, so the live one wins when it is lower: the price a
+  -- quarter of the way through the listed units, at least 20 in (LiveMarket). Seen 2026-12-13:
+  -- Torn Bear Pelt priced at 2s 47c off a 2s 84c market 3 hours old, over hundreds listed at 1s-1s 70c.
+  local market, label = FlipLists_Prices and FlipLists_Prices[itemID], "market"
+  local live = LiveMarket(itemID, 0)
+  if market and live and live < market then market, label = live, "live market" end
+  local mfloor, dumped, first = market and math.ceil(market * MARKET) or 0, 0, nil
+  for _, r in ipairs(rows) do
     if r.unitPrice < mfloor then
       dumped = dumped + r.quantity
     elseif r.containsOwnerItem then  -- never jump past your own listing: sit at its price
@@ -997,7 +1109,7 @@ local function PriceCommodity(self, itemID)
     base = Auctionator.Selling.CalculateItemPriceFromPrice(first)
   end
   if dumped > 0 then
-    tinsert(notes, "skipped " .. dumped .. " under 80% of market " .. Money(market))
+    tinsert(notes, "skipped " .. dumped .. " under 80% of " .. label .. " " .. Money(market))
     base = max(base or mfloor, mfloor)
   end
   price = base or price
