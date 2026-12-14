@@ -943,6 +943,7 @@ if PointBlankSniperBuyFrameMixin then
     if not live or r.unitPrice <= live * LIVE_CAP then return end
     self.BuyButton:Disable()
     self.BuyButton:SetText("Not a deal")
+    if (skipUntil[key.itemID] or 0) > GetTime() then return end  -- PBS updates Buy twice: one line, one restart
     local _, link = C_Item.GetItemInfo(key.itemID)
     ;(logFrame or DEFAULT_CHAT_FRAME):AddMessage(format("|cffff9900Not a deal:|r %s at %s, live market %s " ..
       "(%d%% under, needs 30%%). Skipped for 10 min.", link or ("item " .. key.itemID), Money(r.unitPrice),
