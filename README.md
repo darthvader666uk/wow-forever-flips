@@ -194,6 +194,14 @@ A Flips chat tab is made for you on first login. Every snipe you buy is logged t
 24 Nov 14:12  Bought 20x [Iron Bar] at 2s 40c each, to RESELL on the AH (Flip Snipe). Best exit AH 3s 42c each
 ```
 
+So is everything you list, and every auction that sells or expires while you are online (the sold line says what you listed it at):
+
+```
+14 Dec 13:20  Listed 184x [Chillwind E'ko] at 16s 90c each
+14 Dec 15:02  Sold on the AH: [Chillwind E'ko], listed at 16s 90c each. The gold is in your mail
+14 Dec 15:40  Expired: [Bright Cloak], back in your mail
+```
+
 The last 60 lines come back (greyed out) after a reload. Item tooltips get a Best exit line too: the higher of our AH price after the cut and the merchant price. Items on the deals page also get a Snipe deals line (how many a day get listed under the cap, and how many are taken or last) and a Rising line (how far the price has climbed this week).
 
 ## Price drop warnings

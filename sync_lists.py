@@ -994,17 +994,58 @@ local function LogBuy(b)
     " each, " .. why .. plan .. warn)
 end
 
-local soldPrefix = ERR_AUCTION_SOLD_S and ERR_AUCTION_SOLD_S:match("^(.-)%%s")
+-- Listed, sold and expired lines. The game prints its sold and expired notices straight into chat
+-- from AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION, never as CHAT_MSG_SYSTEM, so that is the event to
+-- watch. Each post is kept by auction ID (FlipListsDB.listed, dropped after 3 days, the longest an
+-- auction lasts) so the sold line can say what it was listed at.
+local posting
+local function NotePost(itemLocation, qty, each)
+  local id = itemLocation and C_Item.GetItemID(itemLocation)
+  if id then posting = {id = id, qty = qty or 1, each = each, at = GetTime()} end
+end
+if C_AuctionHouse and C_AuctionHouse.PostCommodity then
+  hooksecurefunc(C_AuctionHouse, "PostCommodity", function(loc, _, qty, each) NotePost(loc, qty, each) end)
+  hooksecurefunc(C_AuctionHouse, "PostItem", function(loc, _, qty, _, buyout) NotePost(loc, qty, buyout) end)
+end
+
+local function Listed(auctionID)
+  if not (posting and GetTime() - posting.at < 10) then return end
+  local listed, now = FlipListsDB.listed or {}, time()
+  for k, l in pairs(listed) do if now - l[3] > 3 * 86400 then listed[k] = nil end end
+  FlipListsDB.listed = listed
+  if auctionID then listed[auctionID] = {posting.id, posting.each, now} end
+  if posting.logged then return end  -- gear posts one auction per item: one line for the lot
+  posting.logged = true
+  local _, link = C_Item.GetItemInfo(posting.id)
+  Log("|cff66ccffListed|r " .. posting.qty .. "x " .. (link or ("item " .. posting.id)) ..
+    (posting.each and (" at " .. Money(posting.each) .. " each") or ""))
+end
+
+local function Notice(kind, text, auctionID)
+  local N = Enum.AuctionHouseNotification or {}
+  if kind ~= N.AuctionSold and kind ~= N.AuctionExpired then return end
+  local l = auctionID and FlipListsDB.listed and FlipListsDB.listed[auctionID]
+  local link = l and select(2, C_Item.GetItemInfo(l[1])) or tostring(text)
+  if kind == N.AuctionSold then
+    Log("|cff00ff00Sold on the AH:|r " .. link .. (l and l[2] and (", listed at " .. Money(l[2]) .. " each") or "") ..
+      ". The gold is in your mail")
+  else
+    Log("|cffff9900Expired:|r " .. link .. ", back in your mail")
+    if l then FlipListsDB.listed[auctionID] = nil end
+  end
+end
+
 local logEvents = CreateFrame("Frame")
-for _, event in ipairs({"COMMODITY_PURCHASE_SUCCEEDED", "AUCTION_HOUSE_PURCHASE_COMPLETED", "CHAT_MSG_SYSTEM"}) do
+for _, event in ipairs({"COMMODITY_PURCHASE_SUCCEEDED", "AUCTION_HOUSE_PURCHASE_COMPLETED",
+    "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION"}) do
   pcall(logEvents.RegisterEvent, logEvents, event)
 end
-logEvents:SetScript("OnEvent", function(_, event, msg)
+logEvents:SetScript("OnEvent", function(_, event, ...)
   if not FlipListsDB then return end
-  if event == "CHAT_MSG_SYSTEM" then
-    if soldPrefix and type(msg) == "string" and msg:sub(1, #soldPrefix) == soldPrefix then
-      Log("|cff00ff00Sold on the AH:|r " .. msg:sub(#soldPrefix + 1):gsub("%.$", ""))
-    end
+  if event == "AUCTION_HOUSE_AUCTION_CREATED" then
+    Listed(...)
+  elseif event == "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION" then
+    Notice(...)
   else
     local b = pendingBuy or (lateBuy and GetTime() - lateBuy.failed < 8 and lateBuy)
     if not b then return end
@@ -1204,7 +1245,11 @@ local function NoteMail(index, attachment)
     if itemName and money and money > 0 and not seen.money then
       seen.money = true
       count = count or 1
-      Record("sales", IdByName(itemName), count, (bid - (ahcut or 0)) / count)
+      local id = IdByName(itemName)
+      Record("sales", id, count, (bid - (ahcut or 0)) / count)
+      local link = id and id > 0 and select(2, C_Item.GetItemInfo(id)) or itemName
+      Log("|cff00ff00Got " .. Money(money) .. "|r from the mail for " .. count .. "x " .. link ..
+        " (" .. Money(floor(money / count + 0.5)) .. " each after the cut)")
     end
   elseif kind == "buyer" and attachment ~= "money" then
     local slots = ATTACHMENTS_MAX_RECEIVE or 16
