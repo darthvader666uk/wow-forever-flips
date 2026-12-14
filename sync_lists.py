@@ -1384,7 +1384,8 @@ def auto_snipe(data, pins, never, budget, commodities):
     """Flip Snipe for one house, rebuilt every release from the snipe tracker and this hour's listings.
     The caps already leave a 36% margin over the exit price (70% of the lowest of 24h market, median
     and exit), so an item is in when: 25%+ of its deals last an hour, listed and sold at are within
-    1.3x, the week's price is no more than 2x today's (not crashing), 2g+ a day is winnable at the cap
+    1.3x, the week's price is no more than 2x today's (not crashing), today's is no more than 1.3x
+    the week's (not a spike: the cap follows the 24h price, so a spike buys above the week), 2g+ a day is winnable at the cap
     and the cap is within budget. Getting on takes a week of lasting deals, a crash or gap drops it at
     the next release. Stackables only: gear's random suffixes mix good and bad rolls under one item ID,
     so its "deals" are often worse rolls. Pins are always on (still capped), never is always off.
@@ -1399,7 +1400,8 @@ def auto_snipe(data, pins, never, budget, commodities):
         cap = CAP * min(p for p in (day, med, exit_) if p)
         win = min(units * 24 / hours * lasted / units, per_day) * (min(exit_, day) * 0.95 - cap) / 10000
         if (lasted / units >= 0.25 and max(listed, sold_at) / min(listed, sold_at) <= 1.3
-                and max(listed, sold_at) / day <= 2 and win >= 2 and cap <= budget):
+                and max(listed, sold_at) / day <= 2 and day / min(listed, sold_at) <= 1.3
+                and win >= 2 and cap <= budget):
             rows.append((win, int(k)))
     names = [item_name(i) for _, i in sorted(rows, reverse=True)]  # named only once they pass: fewer API calls
     picked = [n for n in names if not n.startswith("item ") and n not in never][:SNIPE_MAX]
