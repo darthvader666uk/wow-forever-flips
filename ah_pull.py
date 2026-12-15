@@ -270,15 +270,19 @@ def pull(house, db):
           f"{len(rows)} listings, {len(summary)} items stored")
 
 
-def day_market(db, since):
-    """Per item that sold since `since`: the lower of its median listing (median of the hourly
-    medians) and its sold-at price, as sold at counts cancelled pricey listings and can read high."""
+def day_market(db, since, until=None):
+    """Per item that sold between `since` and `until` (now by default): the lower of its median listing
+    (median of the hourly medians) and its sold-at price, as sold at counts cancelled pricey listings
+    and can read high."""
+    window = (since, until or 2**62)
     listed = {}
-    for item, meds in db.execute("SELECT item, GROUP_CONCAT(median) FROM snap WHERE ts > ? GROUP BY item", (since,)):
+    for item, meds in db.execute("SELECT item, GROUP_CONCAT(median) FROM snap WHERE ts > ? AND ts <= ? GROUP BY item",
+                                 window):
         meds = sorted(map(int, meds.split(",")))
         listed[item] = meds[len(meds) // 2]
     return {item: min(listed[item], round(v / q)) for item, q, v in db.execute(
-        "SELECT item, SUM(qty), SUM(value) FROM sold WHERE ts > ? GROUP BY item", (since,)) if item in listed and q}
+        "SELECT item, SUM(qty), SUM(value) FROM sold WHERE ts > ? AND ts <= ? GROUP BY item", window)
+        if item in listed and q}
 
 
 def snipe_names():
@@ -377,7 +381,8 @@ def summarise(db, house):
     snaps = db.execute("SELECT COUNT(DISTINCT ts) FROM snap WHERE ts >= ?", (week,)).fetchone()[0]
     sale_hours = db.execute("SELECT COUNT(DISTINCT ts) FROM sold WHERE ts >= ?", (week,)).fetchone()[0]
     latest = db.execute("SELECT MAX(ts) FROM snap").fetchone()[0]
-    items = {}  # id -> [listed (median of hourly medians), sold at, now (lowest), sold per day, last 24h, now (median), exit]
+    items = {}  # id -> [listed (median of hourly medians), sold at, now (lowest), sold per day, last 24h, now (median), exit,
+    #                   daily swing]
     for item, meds in db.execute("SELECT item, GROUP_CONCAT(median) FROM snap WHERE ts >= ? GROUP BY item", (week,)):
         meds = sorted(map(int, meds.split(",")))
         items[item] = [meds[len(meds) // 2], None, None, 0]
@@ -389,14 +394,21 @@ def summarise(db, house):
     # The last 24 hours as well (the lower of listed and sold at), so caps follow a market that moved
     # this week. Waylaid Crate: Expert Parts went 2s to 70s in 12 days and the week figures kept its cap
     # at 23s, under every listing. None when nothing sold in the last day: the week figures are used.
-    recent = day_market(db, latest - 86400)
+    # The same market for each of the last 7 days, for the daily swing: the dearest day over the
+    # cheapest, None under 3 days. Flip Snipe leaves out items over 2.2 (sync_lists.SWING_MAX):
+    # Lightning Eel scored 13, Chillwind E'ko 2.5 and Sealed Expert's Writ 10-17 when they cost us in
+    # December, every Power Crystal 1.9 or less.
+    days = [day_market(db, latest - (d + 1) * 86400, latest - d * 86400) for d in range(7)]
+    recent = days[0]
     # This hour's median listing too: the snipe caps use it rather than the single cheapest listing,
     # which dragged 70 of 81 caps to 41-47% of market (same guard as the snipe deal tracker).
     median, exits = {}, {}
     for item, med, ex in db.execute("SELECT item, median, exit FROM snap WHERE ts = ?", (latest,)):
         median[item], exits[item] = med, ex
     for item, v in items.items():
-        v += [recent.get(item), median.get(item), exits.get(item)]
+        seen = [m for m in (day.get(item) for day in days) if m]
+        swing = round(max(seen) / min(seen), 2) if len(seen) >= 3 else None
+        v += [recent.get(item), median.get(item), exits.get(item), swing]
     deal_hours = db.execute("SELECT COUNT(DISTINCT ts) FROM sdeal WHERE ts >= ?", (week,)).fetchone()[0]
     snipe = {item: d for item, *d in db.execute(
         "SELECT item, SUM(units), SUM(profit), SUM(lasted), SUM(lasted_profit), SUM(taken) FROM sdeal "

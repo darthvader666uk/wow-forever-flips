@@ -931,23 +931,48 @@ end
 -- cheapest row must be at least 30% under the live market of the rest. If not, Buy is greyed out,
 -- the scan skips the item for 10 minutes and the Flips tab says why. Resale lists only: Flip Vendor
 -- buys against the merchant price and Flip Rising pays up on purpose. Commodities only.
-local LIVE_CAP, SKIP_FOR = 0.7, 600
+-- Spending cap, same way: no buy may leave more than a fifth of your gold in one item, counting
+-- what you paid for that item and have not sold yet (seen 2026-12-14: Flip Snipe sank about 4g of
+-- 10g into Lightning Eel at 18-28c, then the price fell to 10c). Every Flip list but Flip Vendor.
+local LIVE_CAP, SKIP_FOR, ITEM_SHARE = 0.7, 600, 0.2
 local skipUntil = {}  -- itemID -> GetTime() when the scan may show it again
+
+-- Copper paid for an item and not sold back yet: unsold ledger buys plus buys still in the
+-- mailbox (FlipListsDB.inMail, as the ledger records an AH buy only when its mail is taken).
+local function Sunk(id)
+  local db = FlipListsDB or {}
+  local buys = ByItem(db.buys)[id]
+  local cost = buys and select(6, Match(buys, ByItem(db.sales)[id] or {})) or 0
+  return cost + (db.inMail and db.inMail[id] or 0)
+end
+
 if PointBlankSniperBuyFrameMixin then
   hooksecurefunc(PointBlankSniperBuyFrameMixin, "UpdateBuyState", function(self)
     local r, key = self.resultInfo, self.expectedItemKey
     if not (r and key and self.info and self.info.isCommodity and self.BuyButton:IsEnabled()) then return end
     local list = PointBlankSniper.Config.Get(PointBlankSniper.Config.Options.CURRENT_LIST) or ""
-    if not list:match("^Flip ") or list == "Flip Vendor" or list == "Flip Rising" then return end
-    local live = LiveMarket(key.itemID, self.ghostCount or r.quantity)
-    if not live or r.unitPrice <= live * LIVE_CAP then return end
+    if not list:match("^Flip ") or list == "Flip Vendor" then return end
+    local qty = self.ghostCount or r.quantity
+    local link = select(2, C_Item.GetItemInfo(key.itemID)) or ("item " .. key.itemID)
+    local spend, sunk, gold = r.unitPrice * qty, Sunk(key.itemID), GetMoney()
+    local text, why
+    if spend + sunk > gold * ITEM_SHARE then
+      text, why = "Too much", format("|cffff9900Too much in one item:|r %dx %s at %s is %s%s, over a fifth of " ..
+        "your gold (%s). Skipped for 10 min.", qty, link, Money(r.unitPrice), Money(spend),
+        sunk > 0 and (" plus " .. Money(sunk) .. " not sold yet") or "", Money(gold))
+    elseif list ~= "Flip Rising" then
+      local live = LiveMarket(key.itemID, qty)
+      if live and r.unitPrice > live * LIVE_CAP then
+        text, why = "Not a deal", format("|cffff9900Not a deal:|r %s at %s, live market %s (%d%% under, " ..
+          "needs 30%%). Skipped for 10 min.", link, Money(r.unitPrice), Money(live),
+          max(0, (1 - r.unitPrice / live) * 100))
+      end
+    end
+    if not why then return end
     self.BuyButton:Disable()
-    self.BuyButton:SetText("Not a deal")
+    self.BuyButton:SetText(text)
     if (skipUntil[key.itemID] or 0) > GetTime() then return end  -- PBS updates Buy twice: one line, one restart
-    local _, link = C_Item.GetItemInfo(key.itemID)
-    ;(logFrame or DEFAULT_CHAT_FRAME):AddMessage(format("|cffff9900Not a deal:|r %s at %s, live market %s " ..
-      "(%d%% under, needs 30%%). Skipped for 10 min.", link or ("item " .. key.itemID), Money(r.unitPrice),
-      Money(live), max(0, (1 - r.unitPrice / live) * 100)))
+    ;(logFrame or DEFAULT_CHAT_FRAME):AddMessage(why)
     skipUntil[key.itemID] = GetTime() + SKIP_FOR
     Restart(FAST, starts)
   end)
@@ -985,6 +1010,8 @@ buyErrors:SetScript("OnEvent", function(_, event, _, msg)
 end)
 
 local function LogBuy(b)
+  FlipListsDB.inMail = FlipListsDB.inMail or {}  -- counts against the spending cap until collected
+  FlipListsDB.inMail[b.id] = (FlipListsDB.inMail[b.id] or 0) + b.qty * b.each
   local name, link = C_Item.GetItemInfo(b.id)
   local exit, via = BestExit(b.id)
   local why = b.list == "Flip Vendor" and "|cffffd100for a VENDOR|r, sell it to any merchant"
@@ -1267,6 +1294,11 @@ local function NoteMail(index, attachment)
       if id and n and n > 0 and not seen[a] and free > 0 then
         seen[a], free = true, free - 1
         Record("buys", id, n, seen.unit)
+        local inMail = FlipListsDB.inMail
+        if inMail and inMail[id] then
+          inMail[id] = inMail[id] - n * seen.unit
+          if inMail[id] <= 0 then inMail[id] = nil end
+        end
       end
     end
   end
@@ -1418,6 +1450,7 @@ def cap_skewed(items, data, source, where):
 
 
 SNIPE_MAX = 40  # most items on an automatic Flip Snipe list
+SWING_MAX = 2.2  # jumpy items off Flip Snipe: dearest day of the week over the cheapest (ah_pull summarise)
 
 
 def commodity_items():
@@ -1431,7 +1464,8 @@ def auto_snipe(data, pins, never, budget, commodities):
     The caps already leave a 36% margin over the exit price (70% of the lowest of 24h market, median
     and exit), so an item is in when: 25%+ of its deals last an hour, listed and sold at are within
     1.3x, the week's price is no more than 2x today's (not crashing), today's is no more than 1.3x
-    the week's (not a spike: the cap follows the 24h price, so a spike buys above the week), 2g+ a day is winnable at the cap
+    the week's (not a spike: the cap follows the 24h price, so a spike buys above the week), its dearest
+    day this week is no more than 2.2x its cheapest (not jumpy), 2g+ a day is winnable at the cap
     and the cap is within budget. Getting on takes a week of lasting deals, a crash or gap drops it at
     the next release. Stackables only: gear's random suffixes mix good and bad rolls under one item ID,
     so its "deals" are often worse rolls. Pins are always on (still capped), never is always off.
@@ -1447,6 +1481,7 @@ def auto_snipe(data, pins, never, budget, commodities):
         win = min(units * 24 / hours * lasted / units, per_day) * (min(exit_, day) * 0.95 - cap) / 10000
         if (lasted / units >= 0.25 and max(listed, sold_at) / min(listed, sold_at) <= 1.3
                 and max(listed, sold_at) / day <= 2 and day / min(listed, sold_at) <= 1.3
+                and not (len(v) > 7 and v[7] and v[7] > SWING_MAX)
                 and win >= 2 and cap <= budget):
             rows.append((win, int(k)))
     names = [item_name(i) for _, i in sorted(rows, reverse=True)]  # named only once they pass: fewer API calls

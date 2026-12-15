@@ -96,10 +96,11 @@ An item gets on Flip Snipe when, on your house:
 - listed and sold at are within 1.3x of each other (a big gap means the figures cant be trusted)
 - the week's price is no more than 2x today's (it isnt crashing)
 - today's price is no more than 1.3x the week's (it isnt a spike: I bought 184 Chillwind E'ko at 19s during a one-day jump to 31s, the week price was 17s..)
+- its dearest day this week is no more than 2.2x its cheapest day (it isnt jumpy: Lightning Eel scored 13 before it cost me, every Power Crystal stays under 2)
 - at least 2g a day is winnable at the max price
 - the max price is 50s or less, so one buy doesnt eat all your gold
 
-Getting on takes a week of good deals, a crash or spike drops it off at the next release. Gear is left out (random suffixes mix good and bad rolls under one price). In `lists.txt`, anything on the `Flip Snipe` line is pinned on, `Snipe never` keeps items off, and `Snipe max price` sets the 50s limit (in copper).
+Getting on takes a week of good deals, a crash, spike or jumpy week drops it off at the next release. Gear is left out (random suffixes mix good and bad rolls under one price). In `lists.txt`, anything on the `Flip Snipe` line is pinned on, `Snipe never` keeps items off, and `Snipe max price` sets the 50s limit (in copper).
 
 Worked example, Iron Bar:
 - Market price 3s 61c, so the max is 70% of that = 2s 53c
@@ -145,6 +146,14 @@ NOT BOUGHT reasons:
 ```
 Not a deal: [Torn Bear Pelt] at 1s 0c, live market 1s 35c (25% under, needs 30%). Skipped for 10 min.
 ```
+
+**Spending cap.** A cheap snipe can still be a lot of gold in one item, and IF that price moves you are stuck with all of it (Flip Snipe put about 4g of my 10g into Lightning Eel at 18-28c, then the price fell to 10c..). So no buy can leave more than a fifth of your gold in one item. It counts what this buy costs plus what you already paid for that item and havent sold yet, including buys still sitting in your mailbox. Over that, Buy greys out and says Too much, the scan skips the item for 10 minutes, and the Flips tab tells you why. This one covers every Flip list apart from Flip Vendor (a merchant always pays the same, so there is nothing to lose there):
+
+```
+Too much in one item: 1081x [Lightning Eel] at 28c is 3g 2s 68c, over a fifth of your gold (10g 0s 0c). Skipped for 10 min.
+```
+
+As your gold grows the cap grows with it.
 
 ## Selling
 
