@@ -460,18 +460,23 @@ def report(cap, house):
     print(f"{HOUSES[house]} {source}, snapshot {time.strftime('%a %H:%M', time.localtime(data['updated']))}: "
           f"{data['snapshots']} snapshots, {data['sale_hours']} with sales estimates (firms up after a day or two)")
     print("listed = median listing price, sold at = average price of listings that sold\n")
-    names = snipe_names()
+    import sync_lists  # here, not at the top: sync_lists imports this file
+    names = [t.split(";")[0].strip('"') for t in sync_lists.flip_snipe(data)]
     on_list = set()
     money = lambda c: blizzard.money(c) if c is not None else "-"
-    print(f"{'Snipe list':32} {'listed':>9} {'sold at':>9} {'now':>9} {'sold/day':>9}")
+    print("Flip Snipe as the next release builds it: lists.txt pins, then the automatic picks."
+          "\nswing = dearest day this week over the cheapest, picks need 2.2 or under")
+    print(f"{'Flip Snipe':32} {'listed':>9} {'sold at':>9} {'now':>9} {'sold/day':>9} {'swing':>6}")
     for name in names:
         ids = [i for i in blizzard.item_ids(name) if i in items]
         on_list.update(blizzard.item_ids(name))
         if not ids:
             print(f"{name[:32]:32} {'not listed this week':>39}")
             continue
-        listed, sold_at, now, per_day = items[max(ids, key=lambda x: items[x][3])][:4]
-        print(f"{name[:32]:32} {money(listed):>9} {money(sold_at):>9} {money(now):>9} {per_day:>9.0f}")
+        v = items[max(ids, key=lambda x: items[x][3])]
+        listed, sold_at, now, per_day = v[:4]
+        swing = f"{v[7]:.1f}" if len(v) > 7 and v[7] else "-"
+        print(f"{name[:32]:32} {money(listed):>9} {money(sold_at):>9} {money(now):>9} {per_day:>9.0f} {swing:>6}")
 
     # Price = the lower of listed and sold at: cancelled or reposted pricey listings count
     # as sales, so sold at alone can read 10x high (Silverleaf: listed 35c, sold at 3s 52c)

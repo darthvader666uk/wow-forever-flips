@@ -946,9 +946,32 @@ local function Sunk(id)
   return cost + (db.inMail and db.inMail[id] or 0)
 end
 
+-- Wrong list: Flip Vendor's one term is empty, so it matches every item and only the vendor price
+-- source (Realm) keeps it safe. Seen 2026-12-15: it ran with Flip Snipe's Region 70% settings and
+-- offered gear and 122 Silk Cloth at 2s 4c. An empty-term hit under any other price source greys
+-- Buy and stops the scan (skipping item by item would never end, every item is a hit).
+local wrongAt = 0
+local function WrongList(self)
+  local term = self.rawSearchTermInfo and self.rawSearchTermInfo.searchTerm
+  if not term or Auctionator.Search.SplitAdvancedSearch(term).searchString ~= "" then return false end
+  local market = PointBlankSniper.Constants.Market
+  if PointBlankSniper.Config.Get(PointBlankSniper.Config.Options.PRICE_SOURCE) == market.OE_Realm then return false end
+  self.BuyButton:Disable()
+  self.BuyButton:SetText("Wrong list")
+  if GetTime() - wrongAt > 5 then  -- PBS updates Buy twice: one line
+    wrongAt = GetTime()
+    PointBlankSniperTabFrame:Stop()
+    ;(logFrame or DEFAULT_CHAT_FRAME):AddMessage("|cffff3333Wrong list:|r Flip Vendor's match-everything search " ..
+      "ran without the vendor price source, so every item looked cheap. Scan stopped. Press your Snipe or " ..
+      "Vendor macro again, or pick the list and press Start.")
+  end
+  return true
+end
+
 if PointBlankSniperBuyFrameMixin then
   hooksecurefunc(PointBlankSniperBuyFrameMixin, "UpdateBuyState", function(self)
     local r, key = self.resultInfo, self.expectedItemKey
+    if self.BuyButton:IsEnabled() and WrongList(self) then return end
     if not (r and key and self.info and self.info.isCommodity and self.BuyButton:IsEnabled()) then return end
     local list = PointBlankSniper.Config.Get(PointBlankSniper.Config.Options.CURRENT_LIST) or ""
     if not list:match("^Flip ") or list == "Flip Vendor" then return end
@@ -1489,7 +1512,8 @@ def auto_snipe(data, pins, never, budget, commodities):
     return pins + [json.dumps(n, ensure_ascii=False) for n in picked if json.dumps(n, ensure_ascii=False) not in pins]
 
 
-def main():
+def read_lists():
+    """lists.txt: every list's terms, then the Snipe never names and the Snipe max price (copper)."""
     lists = {}
     for line in SOURCE.read_text().splitlines():
         if "^" in line:
@@ -1497,6 +1521,19 @@ def main():
             lists[name] = [i for i in items if i]
     never = {t.strip('"') for t in lists.pop("Snipe never", [])}
     budget = int((lists.pop("Snipe max price", None) or ["5000"])[0])
+    return lists, never, budget
+
+
+def flip_snipe(data):
+    """One house's Flip Snipe terms as the next release builds them, for `ah_pull.py report`."""
+    lists, never, budget = read_lists()
+    if data.get("deal_hours", 0) < 24:
+        return lists["Flip Snipe"]
+    return auto_snipe(data, lists["Flip Snipe"], never, budget, commodity_items())
+
+
+def main():
+    lists, never, budget = read_lists()
     pins = lists["Flip Snipe"]
     commodities = commodity_items()
     lists["Flip Rising"] = []  # filled per house in the addon (house.rising)

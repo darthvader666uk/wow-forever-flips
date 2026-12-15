@@ -155,6 +155,8 @@ Too much in one item: 1081x [Lightning Eel] at 28c is 3g 2s 68c, over a fifth of
 
 As your gold grows the cap grows with it.
 
+**Wrong list guard.** Flip Vendor searches for everything and leans on the merchant price to pick the deals. IF it ever runs with Flip Snipe's settings instead, every item looks cheap (it offered me gear and 122 Silk Cloth at 2s each..). So a match-everything hit under any price source but the merchant one greys Buy out as Wrong list and stops the scan. Press your Snipe or Vendor macro again to carry on.
+
 ## Selling
 
 When you put a stack in Auctionator's Selling tab, FlipLists checks the price before you press Post:
