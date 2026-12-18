@@ -1485,27 +1485,28 @@ def commodity_items():
 def auto_snipe(data, pins, never, budget, commodities):
     """Flip Snipe for one house, rebuilt every release from the snipe tracker and this hour's listings.
     The caps already leave a 36% margin over the exit price (70% of the lowest of 24h market, median
-    and exit), so an item is in when: 25%+ of its deals last an hour, listed and sold at are within
-    1.3x, the week's price is no more than 2x today's (not crashing), today's is no more than 1.3x
-    the week's (not a spike: the cap follows the 24h price, so a spike buys above the week), its dearest
-    day this week is no more than 2.2x its cheapest (not jumpy), 2g+ a day is winnable at the cap
-    and the cap is within budget. Getting on takes a week of lasting deals, a crash or gap drops it at
-    the next release. Stackables only: gear's random suffixes mix good and bad rolls under one item ID,
-    so its "deals" are often worse rolls. Pins are always on (still capped), never is always off.
-    Returns list terms."""
+    and exit), so an item is in when: listed and sold at are within 1.3x, the week's price is no more
+    than 2x today's (not crashing), today's is no more than 1.3x the week's (not a spike: the cap
+    follows the 24h price, so a spike buys above the week), its dearest day this week is no more than
+    2.2x its cheapest (not jumpy), 0.5g+ of deals a day turn up at the cap and the cap is within budget.
+    A crash or gap drops it at the next release. Until 2026-12-18 25%+ of its deals also had to last an
+    hour: over 14-18 Dec items whose deals lasted lost money a day later MORE often (38% of buys against
+    14%), and with the old 2g bar it left 5 items on house 111. Stackables only: gear's random suffixes
+    mix good and bad rolls under one item ID, so its "deals" are often worse rolls. Pins are always on
+    (still capped), never is always off. Returns list terms."""
     items, hours = data["items"], data.get("deal_hours", 0)
     rows = []
-    for k, (units, _, lasted, _, _) in data.get("snipe", {}).items():
+    for k, (units, *_) in data.get("snipe", {}).items():
         v = items.get(int(k)) or items.get(k)
         if int(k) not in commodities or not (v and len(v) > 6 and units and v[0] and v[1] and v[4] and v[6]):
             continue
         listed, sold_at, _, per_day, day, med, exit_ = v[:7]
         cap = CAP * min(p for p in (day, med, exit_) if p)
-        win = min(units * 24 / hours * lasted / units, per_day) * (min(exit_, day) * 0.95 - cap) / 10000
-        if (lasted / units >= 0.25 and max(listed, sold_at) / min(listed, sold_at) <= 1.3
+        win = min(units * 24 / hours, per_day) * (min(exit_, day) * 0.95 - cap) / 10000
+        if (max(listed, sold_at) / min(listed, sold_at) <= 1.3
                 and max(listed, sold_at) / day <= 2 and day / min(listed, sold_at) <= 1.3
                 and not (len(v) > 7 and v[7] and v[7] > SWING_MAX)
-                and win >= 2 and cap <= budget):
+                and win >= 0.5 and cap <= budget):
             rows.append((win, int(k)))
     names = [item_name(i) for _, i in sorted(rows, reverse=True)]  # named only once they pass: fewer API calls
     picked = [n for n in names if not n.startswith("item ") and n not in never][:SNIPE_MAX]

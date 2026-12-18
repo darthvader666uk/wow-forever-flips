@@ -92,12 +92,11 @@ Five lists are added to Auctionator, and replaced on every login (so dont edit t
 The max price on Flip Snipe is **70% of the lowest of listed, sold at, now and exit**. Taking the lowest means a falling market doesnt catch you out (sold at can read high because cancelled listings look like sales), and you always have at least a 36% margin over what you can resell for.
 
 An item gets on Flip Snipe when, on your house:
-- at least 25% of its deals are still there an hour later (nobody camps it)
 - listed and sold at are within 1.3x of each other (a big gap means the figures cant be trusted)
 - the week's price is no more than 2x today's (it isnt crashing)
 - today's price is no more than 1.3x the week's (it isnt a spike: I bought 184 Chillwind E'ko at 19s during a one-day jump to 31s, the week price was 17s..)
-- its dearest day this week is no more than 2.2x its cheapest day (it isnt jumpy: Lightning Eel scored 13 before it cost me, every Power Crystal stays under 2)
-- at least 2g a day is winnable at the max price
+- its dearest day this week is no more than 2.2x its cheapest day (it isnt jumpy: Lightning Eel scored 13 before it cost me)
+- at least 50s of profit a day turns up at the max price
 - the max price is 50s or less, so one buy doesnt eat all your gold
 
 Getting on takes a week of good deals, a crash, spike or jumpy week drops it off at the next release. Gear is left out (random suffixes mix good and bad rolls under one price). In `lists.txt`, anything on the `Flip Snipe` line is pinned on, `Snipe never` keeps items off, and `Snipe max price` sets the 50s limit (in copper).
