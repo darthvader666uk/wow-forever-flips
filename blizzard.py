@@ -30,13 +30,13 @@ def token():
         basic = base64.b64encode(f"{c['client_id']}:{c['client_secret']}".encode()).decode()
         req = urllib.request.Request("https://oauth.battle.net/token", b"grant_type=client_credentials",
                                      {"Authorization": "Basic " + basic})
-        _token = json.load(urllib.request.urlopen(req))["access_token"]
+        _token = json.load(urllib.request.urlopen(req, timeout=60))["access_token"]
     return _token
 
 
 def _get(path, **params):
     url = f"{API}/{path}?" + urllib.parse.urlencode({**NS, **params})
-    return json.load(urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Bearer " + token()})))
+    return json.load(urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Bearer " + token()}), timeout=60))
 
 
 _ids = json.loads(IDS_FILE.read_text()) if IDS_FILE.exists() else {}
