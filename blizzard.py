@@ -4,7 +4,6 @@ import base64
 import json
 import os
 import tomllib
-import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -36,7 +35,7 @@ def token():
 
 def _get(path, **params):
     url = f"{API}/{path}?" + urllib.parse.urlencode({**NS, **params})
-    return json.load(urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Bearer " + token()}), timeout=60))
+    return json.load(urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Bearer " + token()}), timeout=15))
 
 
 _ids = json.loads(IDS_FILE.read_text()) if IDS_FILE.exists() else {}
@@ -57,7 +56,7 @@ def item_name(item_id):
             return name
     try:
         name = _get(f"item/{item_id}")["name"]
-    except urllib.error.HTTPError:  # some gear IDs 404 in the Forever namespace
+    except OSError:  # some gear IDs 404 in the Forever namespace, or Blizzard is too slow: asked again next time
         return f"item {item_id}"
     _ids.setdefault(name, []).append(item_id)
     IDS_FILE.write_text(json.dumps(_ids))

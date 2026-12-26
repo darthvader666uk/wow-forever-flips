@@ -165,7 +165,9 @@ def exit_price(listings, total):
 
 def pull(house, db):
     last = (db.execute("SELECT value FROM meta WHERE key='last_modified'").fetchone() or [0])[0]
+    times = [time.time()]
     items, commodities = fetch(house, "", last), fetch(house, "/commodities", last)
+    times.append(time.time())
     if items is None or commodities is None or max(items[0], commodities[0]) <= last:
         print(f"{HOUSES[house]}: no new snapshot since", time.strftime("%H:%M", time.localtime(last)))
         return
@@ -192,7 +194,9 @@ def pull(house, db):
                 break
         summary.append((ts, item, listings[0][0], unit, total, len(listings), exit_price(listings, total)))
     db.executemany("INSERT OR REPLACE INTO snap (ts, item, min, median, qty, n, exit) VALUES (?,?,?,?,?,?,?)", summary)
+    before_vendor = time.time()
     vendor = vendor_prices(db, by_item, {a["item"]["id"] for a in commodities[1]})
+    lookups = time.time() - before_vendor
 
     # Listings under vendor price, and which of them were already there an hour ago: a deal
     # that lasts an hour is on an item nobody is camping.
@@ -265,9 +269,13 @@ def pull(house, db):
     db.execute("DELETE FROM vdeal WHERE ts < ?", (cutoff,))
     db.execute("DELETE FROM sdeal WHERE ts < ?", (cutoff,))
     db.commit()
+    times.append(time.time())
     summarise(db, house)
+    times.append(time.time())
+    download, store, summing = (b - a for a, b in zip(times, times[1:]))
     print(f"{HOUSES[house]}:", time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)),
-          f"{len(rows)} listings, {len(summary)} items stored")
+          f"{len(rows)} listings, {len(summary)} items stored (download {download:.0f}s, vendor lookups {lookups:.0f}s, "
+          f"database {store - lookups:.0f}s, summary and names {summing:.0f}s)")
 
 
 def day_market(db, since, until=None):
