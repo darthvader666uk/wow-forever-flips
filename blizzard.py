@@ -3,13 +3,14 @@
 import base64
 import json
 import os
+import time
 import tomllib
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).parent
-IDS_FILE = HERE / "data" / "item_ids.json"  # name -> [ids], gitignored cache
+IDS_FILE = HERE / "data" / "item_ids.json"  # name -> [ids], gitignored cache. "" -> {id: when to look for its name again}
 API = "https://eu.api.blizzard.com/data/wow"
 NS = {"namespace": "static-forever-eu", "locale": "en_GB"}
 
@@ -54,10 +55,20 @@ def item_name(item_id):
     for name, ids in _ids.items():
         if item_id in ids:
             return name
+    failed = _ids.setdefault("", {})
+    if failed.get(str(item_id), 0) > time.time():
+        return f"item {item_id}"
     try:
         name = _get(f"item/{item_id}")["name"]
-    except OSError:  # some gear IDs 404 in the Forever namespace, or Blizzard is too slow: asked again next time
-        return f"item {item_id}"
+    except OSError:  # some gear IDs 404 in the Forever namespace, or Blizzard is too slow
+        try:
+            req = urllib.request.Request(f"https://nether.wowhead.com/forever/tooltip/item/{item_id}", headers={"User-Agent": "Mozilla/5.0"})
+            name = json.load(urllib.request.urlopen(req, timeout=15))["name"]
+        except (OSError, ValueError, KeyError):  # no name there either: asked again in a day, not every hour
+            failed[str(item_id)] = time.time() + 86400
+            IDS_FILE.write_text(json.dumps(_ids))
+            return f"item {item_id}"
+    failed.pop(str(item_id), None)
     _ids.setdefault(name, []).append(item_id)
     IDS_FILE.write_text(json.dumps(_ids))
     return name
